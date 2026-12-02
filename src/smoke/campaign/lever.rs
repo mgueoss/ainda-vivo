@@ -11,19 +11,23 @@ const CLIP_FPS: f32 = 15.0;
 
 pub(super) struct Check {
     pub muted: bool,
+    pub pumps: bool,
     start: Option<f32>,
     frame: u32,
 }
 
 impl Check {
     pub(super) fn for_profile(profile: &str) -> Option<Self> {
-        let muted = match profile {
-            "alavanca" => true,
-            "alavanca-audio" => false,
+        let (muted, pumps) = match profile {
+            "alavanca" => (true, false),
+            "alavanca-audio" => (false, false),
+            "alavanca-retorno" => (true, true),
+            "alavanca-retorno-audio" => (false, true),
             _ => return None,
         };
         Some(Self {
             muted,
+            pumps,
             start: None,
             frame: 0,
         })

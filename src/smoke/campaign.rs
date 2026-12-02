@@ -20,6 +20,7 @@ enum Step {
     Look(&'static str, Vec3, Option<Phase>),
     Wait(f32),
     LookBack,
+    ScanPumps,
 }
 
 use Step::*;
@@ -139,7 +140,13 @@ impl Default for Check {
         if profile == "muda" {
             route.push(Wait(16.0));
         }
-        route.extend(&return_route);
+        if lever.as_ref().is_some_and(|audit| audit.pumps) {
+            route.extend(&return_route[..3]);
+            route.push(ScanPumps);
+            route.extend(&return_route[3..]);
+        } else {
+            route.extend(&return_route);
+        }
         let now = Instant::now();
         Self {
             profile,
@@ -375,6 +382,7 @@ pub(crate) fn drive(
                 }
                 if label == "disjuntor"
                     && let Some(lever) = &mut check.lever
+                    && !lever.pumps
                 {
                     lever.start(session.elapsed);
                 }
@@ -398,6 +406,25 @@ pub(crate) fn drive(
             player.yaw += std::f32::consts::PI * turn;
             player.pitch *= 1.0 - turn;
             if check.wait >= 4.5 {
+                check.progress();
+            }
+        }
+        ScanPumps => {
+            if check.wait == 0.0
+                && let Some(lever) = &mut check.lever
+            {
+                lever.start(session.elapsed);
+                let _ = writeln!(
+                    check.notes,
+                    "{:.3}s observação da passagem de Bombas",
+                    session.elapsed
+                );
+            }
+            check.wait += dt;
+            player.yaw = std::f32::consts::FRAC_PI_2
+                + std::f32::consts::TAU * (check.wait / 5.8).clamp(0.0, 1.0);
+            player.pitch = 0.0;
+            if check.wait >= 5.8 {
                 check.progress();
             }
         }
