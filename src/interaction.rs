@@ -17,6 +17,7 @@ pub fn interact(
     mut session: ResMut<Session>,
     camera: Query<&Transform, With<MainCamera>>,
     targets: Query<&Interactable>,
+    mut physical: Option<ResMut<crate::presence::observer::Campaign>>,
 ) {
     session.prompt.clear();
     if session.screen != Screen::Playing || session.collapse_active() {
@@ -39,6 +40,14 @@ pub fn interact(
             } else {
                 "acender luminária da mesa"
             };
+        }
+
+        if item.action == Action::CheckRelay
+            && physical
+                .as_ref()
+                .is_some_and(|mode| mode.relay_ready(session.elapsed))
+        {
+            label = "conferir via e testar o relé";
         }
         if let Some(distance) = item.bounds.ray(origin, direction, REACH)
             && distance <= best
@@ -63,6 +72,13 @@ pub fn interact(
     let key = format!("{:?}", bindings.key("interact", KeyCode::KeyE));
     session.prompt = format!("[{}] {}", key.strip_prefix("Key").unwrap_or(&key), label);
     if keys.just_pressed(bindings.key("interact", KeyCode::KeyE)) {
+        if let Some(physical) = &mut physical {
+            physical.activity(
+                target.action,
+                (target.bounds.min + target.bounds.max) * 0.5,
+                session.elapsed,
+            );
+        }
         session.act(target.action);
     }
 }

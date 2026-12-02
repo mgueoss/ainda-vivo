@@ -18,6 +18,8 @@ pub enum Mood {
     Relief,
     Unease,
     Anticipation,
+
+    Climax,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,9 +90,95 @@ pub struct Director {
     history: [Option<Beat>; 6],
     requested: Option<Cue>,
     quiet_until: f32,
+
+    hunt_after: f32,
+
+    hunt_focus: u8,
+
+    acoustic: AcousticPacing,
+}
+
+#[derive(Default)]
+struct AcousticPacing {
+    until: f32,
+    rest_until: f32,
+    purpose: Option<&'static str>,
+    stage: &'static str,
+    reaction: &'static str,
 }
 
 impl Director {
+    pub(crate) fn hunt_window(
+        &mut self,
+        now: f32,
+        phase: Phase,
+        strain: f32,
+        speed: f32,
+        escape: bool,
+    ) -> Result<(f32, bool), crate::presence::observer::HuntReject> {
+        use crate::presence::observer::HuntReject::*;
+        if now < 36.0 {
+            return Err(TooEarly);
+        }
+        if phase < Phase::Electrical {
+            return Err(Mission);
+        }
+        if strain >= 76.0 {
+            return Err(Strain);
+        }
+        if !escape {
+            return Err(Escape);
+        }
+        if now < self.hunt_after {
+            return Err(Cooldown);
+        }
+        if now < self.quiet_until
+            || self.hunt_focus > 0
+            || now < self.acoustic.until
+            || self.pressure > 0.67
+        {
+            return Err(Pacing);
+        }
+        self.hunt_after = now + 15.0;
+        let recent = self
+            .history
+            .iter()
+            .flatten()
+            .filter(|beat| now - beat.at < 28.0 && beat.cue == Cue::Presence)
+            .count();
+        let chance = if speed > 2.7 { 0.49 } else { 0.38 };
+        if recent > 1 {
+            return Err(Recent);
+        }
+        if self.random() > chance {
+            return Err(Draw);
+        }
+        self.hunt_after = now + 115.0 + self.random() * 48.0;
+        let prepare = 1.65 + self.random() * 1.35;
+        Ok((prepare, self.random() < 0.36))
+    }
+
+    pub(crate) fn strategic_acoustic_available(&self, now: f32) -> bool {
+        now >= self.quiet_until
+            && now >= self.acoustic.until
+            && now >= self.acoustic.rest_until
+            && self.hunt_focus == 0
+            && self.pressure < 0.55
+            && self.last_event.is_none_or(|(at, _)| now - at >= 6.0)
+            && self
+                .window
+                .as_ref()
+                .is_none_or(|w| w.first == Some(Cue::Sound))
+    }
+
+    pub(crate) fn hunt_contact(
+        &mut self,
+        eligible: bool,
+        strain: f32,
+    ) -> crate::presence::observer::hunt::Contact {
+        crate::presence::observer::hunt::select_contact(self.random(), eligible, strain)
+    }
+
     fn new(attempt: u64, seed: u32) -> Self {
         Self {
             attempt,
@@ -135,6 +223,9 @@ impl Director {
     }
 
     pub fn allows(&self, cue: Cue, now: f32) -> bool {
+        if now < self.acoustic.until || now < self.acoustic.rest_until {
+            return false;
+        }
         let Some(window) = &self.window else {
             return false;
         };
@@ -156,6 +247,10 @@ impl Director {
 
     pub fn claim(&mut self, cue: Cue, now: f32) {
         debug_assert!(self.allows(cue, now));
+        self.record_beat(cue, now);
+    }
+
+    fn record_beat(&mut self, cue: Cue, now: f32) {
         self.tally.cues[cue as usize] += 1;
         self.last_event = Some((now, cue));
         self.history.rotate_right(1);
@@ -186,6 +281,80 @@ impl Director {
         debug!("Diretor: {cue:?} em {now:.2}s");
     }
 
+    pub(crate) fn acoustic_available(&self, now: f32, diversion: bool) -> bool {
+        self.hunt_focus == 0
+            && now >= self.quiet_until
+            && now >= self.acoustic.until
+            && now >= self.acoustic.rest_until
+            && self.pressure < 0.57
+            && (self.allows(Cue::Sound, now)
+                || diversion
+                    && self.window.is_none()
+                    && self.last_event.is_none_or(|(at, _)| now - at > 19.0))
+    }
+
+    pub(crate) fn begin_acoustic(&mut self, now: f32, purpose: &'static str) {
+        self.record_beat(Cue::Sound, now);
+        self.acoustic.until = now + 12.0;
+        self.acoustic.purpose = Some(purpose);
+        self.acoustic.stage = "Preparação";
+        self.set_mood(Mood::Suspicion);
+    }
+
+    pub(crate) fn acoustic_stage(&mut self, stage: &'static str, mood: Mood) {
+        self.acoustic.stage = stage;
+        self.set_mood(mood);
+    }
+
+    pub(crate) fn settle_acoustic(&mut self, now: f32, reaction: &'static str, rest: f32) {
+        self.acoustic.until = 0.0;
+        self.acoustic.rest_until = now + rest;
+        self.acoustic.purpose = None;
+        self.acoustic.stage = "Recuperação";
+        self.acoustic.reaction = reaction;
+        self.quiet_until = self.quiet_until.max(self.acoustic.rest_until);
+        self.next_window = self.next_window.max(self.acoustic.rest_until);
+        self.set_mood(Mood::Relief);
+    }
+
+    #[cfg(feature = "dev-lab")]
+    pub(crate) fn acoustic_status(&self, now: f32) -> String {
+        let moment = if now < self.acoustic.until || now < self.acoustic.rest_until {
+            self.acoustic.stage
+        } else {
+            "Sem cadeia sonora"
+        };
+        format!(
+            "Diretor {:?} · intensidade {:.2}\n{} · {}\nÚltima reação observável: {}",
+            self.mood,
+            self.pressure,
+            moment,
+            self.acoustic.purpose.unwrap_or("—"),
+            if self.acoustic.reaction.is_empty() {
+                "—"
+            } else {
+                self.acoustic.reaction
+            },
+        )
+    }
+
+    fn follow_hunt(&mut self, now: f32, motion: u8) {
+        if motion > 0 {
+            self.window = None;
+            self.pressure = self.pressure.max(if motion == 2 { 0.78 } else { 0.50 });
+            self.set_mood(if motion == 2 {
+                Mood::Climax
+            } else {
+                Mood::Tension
+            });
+        } else if self.hunt_focus > 0 {
+            self.quiet_until = self.quiet_until.max(now + 12.0);
+            self.next_window = self.next_window.max(now + 12.0);
+            self.set_mood(Mood::Relief);
+        }
+        self.hunt_focus = motion;
+    }
+
     fn step(&mut self, context: Context, dt: f32) {
         let now = context.elapsed;
         let target = match self.mood {
@@ -194,6 +363,8 @@ impl Director {
             Mood::Suspicion => 0.25,
             Mood::Anticipation => 0.30,
             Mood::Tension => 0.38,
+
+            Mood::Climax => 0.42,
         };
         self.hush += (target - self.hush) * (1.0 - (-1.9 * dt).exp());
         self.pressure *= (-dt / 5.7).exp();
@@ -224,6 +395,13 @@ impl Director {
             self.phase = context.phase;
             let after_recovery = self.last_event.map_or(0.0, |(time, _)| time + 5.4);
             self.next_window = self.next_window.min((now + 2.4).max(after_recovery));
+        }
+
+        if now < self.acoustic.until {
+            return;
+        } else if now < self.acoustic.rest_until {
+            self.set_mood(Mood::Relief);
+            return;
         }
         if let Some(window) = &self.window {
             if now < window.until {
@@ -314,6 +492,10 @@ impl Director {
     }
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Independent optional physical representation."
+)]
 pub fn update(
     time: Res<Time>,
     mut session: ResMut<Session>,
@@ -322,6 +504,7 @@ pub fn update(
     (presence, threat, illusions): (Res<Presence>, Res<Threat>, Res<Illusions>),
     (smoke, developer): (Res<SmokeTest>, Res<Developer>),
     mut director: ResMut<Director>,
+    physical: Option<Res<crate::presence::observer::Campaign>>,
 ) {
     if session.attempt != director.attempt {
         let seed = if let Some(seed) = developer.seed {
@@ -351,6 +534,11 @@ pub fn update(
         director.requested = None;
         director.quiet_until = session.elapsed + 7.0;
         director.set_mood(Mood::Relief);
+
+        {
+            director.acoustic = AcousticPacing::default();
+            director.hunt_focus = 0;
+        }
     }
     if session.screen != Screen::Playing || session.collapse_active() {
         return;
@@ -366,6 +554,8 @@ pub fn update(
         .observer()
         .distortion_ready(session.elapsed);
     let memory = session.memory();
+
+    let physical_active = physical.as_ref().is_some_and(|mode| mode.active());
     let echo_ready = memory.echo_pattern(session.elapsed, distorted).is_some()
         && session.progress().phase() >= Phase::Electrical
         && crate::atmosphere::sound::service_source(player.body.feet, player.yaw).is_some();
@@ -383,7 +573,8 @@ pub fn update(
             phase: session.progress().phase(),
             forward: Quat::from_euler(EulerRot::YXZ, player.yaw, player.pitch, 0.0) * Vec3::NEG_Z,
             speed: player.body.velocity.xz().length(),
-            protected: presence.active()
+            protected: physical_active
+                || presence.active()
                 || atmosphere.quiet > 0.14
                 || atmosphere.episode.holding_silence()
                 || threat.active()
@@ -399,11 +590,74 @@ pub fn update(
         },
         time.delta_secs(),
     );
+
+    director.follow_hunt(
+        session.elapsed,
+        physical.as_ref().map_or(0, |mode| mode.hunt_intensity()),
+    );
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn acoustic_sequences_and_active_hunts_reserve_the_pacing_window() {
+        let mut d = Director::new(1, 48);
+        d.window = Some(Window {
+            began: 80.0,
+            until: 88.0,
+            first: Some(Cue::Sound),
+        });
+        assert!(d.acoustic_available(82.0, false));
+        d.begin_acoustic(82.0, "suspeita");
+        d.window = Some(Window {
+            began: 82.0,
+            until: 99.0,
+            first: Some(Cue::Presence),
+        });
+        assert!(!d.allows(Cue::Presence, 84.0) && !d.acoustic_available(84.0, true));
+        d.settle_acoustic(86.0, "mudou de setor", 7.5);
+        assert!(!d.allows(Cue::Presence, 90.0));
+        assert!(d.allows(Cue::Presence, 94.0));
+        d.follow_hunt(96.0, 2);
+        assert_eq!(d.mood, Mood::Climax);
+        assert!(!d.acoustic_available(98.0, true));
+        d.follow_hunt(100.0, 0);
+        assert_eq!(d.mood, Mood::Relief);
+        assert!(d.quiet_until >= 112.0);
+    }
+
+    #[test]
+    fn hunt_window_requires_progress_escape_and_a_long_interval() {
+        let mut director = (1..120)
+            .find_map(|seed| {
+                let mut candidate = Director::new(1, seed);
+                candidate
+                    .hunt_window(70.0, Phase::Return, 30.0, 3.3, true)
+                    .ok()
+                    .map(|_| candidate)
+            })
+            .expect("há seeds com oportunidade");
+        assert!(
+            director
+                .hunt_window(95.0, Phase::Return, 30.0, 3.3, true)
+                .is_err()
+        );
+        director.hunt_after = 0.0;
+        for (now, phase, strain, escape) in [
+            (35.0, Phase::Return, 30.0, true),
+            (80.0, Phase::Baseline, 30.0, true),
+            (80.0, Phase::Return, 90.0, true),
+            (80.0, Phase::Return, 30.0, false),
+        ] {
+            assert!(
+                director
+                    .hunt_window(now, phase, strain, 4.5, escape)
+                    .is_err()
+            );
+        }
+    }
 
     fn at(elapsed: f32, sector: u8) -> Context {
         Context {

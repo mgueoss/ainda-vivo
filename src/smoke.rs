@@ -1,4 +1,5 @@
 //! Bounded integration check for the full inspection, including the return and the exit.
+pub mod campaign;
 pub mod collapse;
 pub mod continuity;
 pub mod echoes;
@@ -40,6 +41,12 @@ pub struct SmokeTest {
     pub reality: bool,
     pub echoes: bool,
     pub menu: bool,
+    pub campaign: bool,
+    #[cfg(feature = "dev-lab")]
+    pub lab: bool,
+    pub sound: bool,
+    #[cfg(feature = "dev-lab")]
+    pub cognitive: bool,
     pub check_audio: bool,
     frame: u32,
     paused_position: Vec3,
@@ -76,17 +83,40 @@ impl SmokeTest {
         let menu = !collapse && args.iter().any(|a| a == "--smoke-menu");
         let echoes = !collapse && !menu && args.iter().any(|a| a == "--smoke-echoes");
         let reality = !collapse && !menu && !echoes && args.iter().any(|a| a == "--smoke-reality");
+        let lab = cfg!(feature = "dev-lab")
+            && args
+                .iter()
+                .any(|a| a == "--smoke-lab" || a == "--smoke-instinto");
+        let sound = cfg!(feature = "dev-lab") && args.iter().any(|a| a == "--smoke-sonoro");
+        let cognitive =
+            cfg!(feature = "dev-lab") && args.iter().any(|a| a == "--smoke-inteligencia");
+        let campaign = args.iter().any(|a| a == "--smoke-campaign")
+            || args.iter().any(|a| a == "--smoke-test")
+                && args.iter().any(|a| a == "--presence-physical");
         Self {
-            enabled: collapse
+            enabled: lab
+                || sound
+                || cognitive
+                || collapse
                 || menu
                 || echoes
                 || reality
+                || campaign
                 || args.iter().any(|a| a == "--smoke-test"),
             collapse,
             menu,
+            campaign,
+            #[cfg(feature = "dev-lab")]
+            lab,
+            sound,
+            #[cfg(feature = "dev-lab")]
+            cognitive,
             reality,
             echoes,
-            check_audio: args.iter().any(|a| a == "--check-audio"),
+            check_audio: campaign
+                || sound
+                || cognitive
+                || args.iter().any(|a| a == "--check-audio"),
             report: args
                 .windows(2)
                 .find(|a| a[0] == "--smoke-report")
@@ -217,7 +247,21 @@ pub fn drive(
     mut commands: Commands,
     exit: MessageWriter<AppExit>,
 ) {
-    if !smoke.enabled || smoke.reality || smoke.echoes || smoke.menu || smoke.collapse {
+    #[cfg(feature = "dev-lab")]
+    if smoke.lab {
+        return;
+    }
+    #[cfg(feature = "dev-lab")]
+    if smoke.sound || smoke.cognitive {
+        return;
+    }
+    if !smoke.enabled
+        || smoke.campaign
+        || smoke.reality
+        || smoke.echoes
+        || smoke.menu
+        || smoke.collapse
+    {
         return;
     }
     smoke.frame += 1;
