@@ -1,0 +1,4 @@
+# Preserve the upstream OBJ checksum and the original license notices.
+*.obj -text
+MakeHuman-CC0.md -text
+MakeHuman-LICENSE.md -text -diff

@@ -843,11 +843,11 @@ fn actions(
                 }
             }
             Action::CompareModel => {
-                let (path, label) = if catalog.requesting_instinto() {
-                    (crate::presence::rig::EMBEDDED, "Aberração")
-                } else {
-                    (crate::presence::rig::INSTINTO, "Instinto")
-                };
+                let models = crate::presence::rig::MODEL_COMPARISON;
+                let next = catalog
+                    .comparison_index()
+                    .map_or(0, |i| (i + 1) % models.len());
+                let (path, label) = models[next];
                 catalog.select(&assets, path);
                 lab.status = format!("Comparação de modelo · {label}");
             }

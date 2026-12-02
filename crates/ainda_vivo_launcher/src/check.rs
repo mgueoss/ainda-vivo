@@ -63,7 +63,12 @@ fn valid_version(version: &str) -> bool {
     version.len() <= 24
         && core.split('.').count() == 3
         && core.split('.').all(numeric)
-        && stage.is_none_or(numeric)
+        && stage.is_none_or(|value| {
+            value.split_once('.').map_or_else(
+                || numeric(value),
+                |(major, revision)| numeric(major) && numeric(revision),
+            )
+        })
 }
 
 #[derive(Clone)]
@@ -402,6 +407,7 @@ mod tests {
     fn versions_allow_numbered_experiments_and_safe_log_paths() {
         assert!(valid_version("0.0.12"));
         assert!(valid_version("0.0.12-dev.7"));
+        assert!(valid_version("0.0.12-dev.9.1"));
         for version in [
             "../0.0.12",
             "0.0.12-dev.",

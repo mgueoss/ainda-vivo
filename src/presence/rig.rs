@@ -19,8 +19,15 @@ use bevy::{
 };
 use std::collections::HashSet;
 
-pub(crate) const EMBEDDED: &str = "embedded://ainda_vivo/presenca.glb";
+pub(crate) const EMBEDDED: &str = "embedded://ainda_vivo/presenca-hospedeiro.glb";
+pub(crate) const ABERRACAO: &str = "embedded://ainda_vivo/presenca.glb";
 pub(crate) const INSTINTO: &str = "embedded://ainda_vivo/presenca-instinto.glb";
+#[cfg(feature = "dev-lab")]
+pub(crate) const MODEL_COMPARISON: [(&str, &str); 3] = [
+    (EMBEDDED, "O Hospedeiro"),
+    (INSTINTO, "Instinto"),
+    (ABERRACAO, "Aberração"),
+];
 #[derive(Resource)]
 pub(crate) struct Source(pub(crate) &'static str);
 
@@ -84,10 +91,11 @@ impl Catalog {
     }
 
     #[cfg(feature = "dev-lab")]
-    pub(crate) fn requesting_instinto(&self) -> bool {
-        self.handle
-            .path()
-            .is_some_and(|path| *path == AssetPath::parse(INSTINTO))
+    pub(crate) fn comparison_index(&self) -> Option<usize> {
+        let current = self.handle.path()?;
+        MODEL_COMPARISON
+            .iter()
+            .position(|(path, _)| *current == AssetPath::parse(path))
     }
 
     pub fn spawn_observer(

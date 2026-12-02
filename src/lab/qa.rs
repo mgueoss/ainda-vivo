@@ -22,7 +22,7 @@ const PHOTO_START: u32 = 420;
 const PHOTO_INTERVAL: u32 = 46;
 const SHOT_COUNT: usize = 32;
 const PHOTO_END: u32 = PHOTO_START + PHOTO_INTERVAL * SHOT_COUNT as u32;
-const RETURN: u32 = PHOTO_END + 250;
+const RETURN: u32 = PHOTO_END + 360;
 const STRESS_START: u32 = RETURN + 360;
 const STRESS_PERIOD: u32 = 80;
 const STRESS_CYCLES: u32 = 32;
@@ -56,7 +56,7 @@ pub(super) struct Check {
     samples: Vec<f64>,
     previous_frame: Option<Instant>,
     first_pose_height: Option<f32>,
-    original_model: Option<bool>,
+    original_model: Option<usize>,
     first_person_start: f32,
     fly_start: f32,
     failures: Vec<&'static str>,
@@ -536,13 +536,18 @@ pub(super) fn verify(
     match frame {
         20 => {
             let stats = model.expect("GLB conferido");
+            let (materials, textures) = match world.catalog.comparison_index() {
+                Some(0) => (4..=6, 6..=6),
+                Some(_) => (1..=1, 3..=3),
+                None => (1..=6, 3..=6),
+            };
             check.require(
                 (8000..=35000).contains(&stats.triangles)
                     && stats.vertices > 8000
-                    && stats.textures == 3
-                    && stats.materials == 1
+                    && textures.contains(&stats.textures)
+                    && materials.contains(&stats.materials)
                     && stats.bones == 52
-                    && stats.meters.is_some_and(|d| (2.17..2.23).contains(&d.y))
+                    && stats.meters.is_some_and(|d| (2.14..2.23).contains(&d.y))
                     && world.catalog.clips().len() >= 7,
                 "geometria, escala, rig, materiais, texturas e clipes",
             );
@@ -767,27 +772,25 @@ pub(super) fn verify(
             }
         }
         frame if frame == PHOTO_END + 4 && options.source.is_none() => {
-            check.original_model = Some(world.catalog.requesting_instinto());
+            check.original_model = world.catalog.comparison_index();
             actions.write(Action::CompareModel);
         }
-        frame if frame == PHOTO_END + 110 && options.source.is_none() => {
-            let active_old = world.catalog.requesting_instinto();
-            let expected = if active_old { 18_800 } else { 26_400 };
+        frame
+            if [110, 220, 330].contains(&frame.saturating_sub(PHOTO_END))
+                && options.source.is_none() =>
+        {
+            let step = ((frame - PHOTO_END) / 110) as usize;
+            let expected = original_model.map(|initial| (initial + step) % 3);
             check.require(
-                original_model != Some(active_old)
-                    && model.is_some_and(|stats| stats.triangles == expected),
-                "alternância troca a malha GLB efetiva",
+                world.catalog.comparison_index() == expected
+                    && expected.is_some_and(|i| {
+                        model.is_some_and(|stats| stats.triangles == [33_759, 18_800, 26_400][i])
+                    }),
+                "alternância entre as três malhas GLB e retorno à inicial",
             );
-            actions.write(Action::CompareModel);
-        }
-        frame if frame == PHOTO_END + 220 && options.source.is_none() => {
-            let active_old = world.catalog.requesting_instinto();
-            let expected = if active_old { 18_800 } else { 26_400 };
-            check.require(
-                original_model == Some(active_old)
-                    && model.is_some_and(|stats| stats.triangles == expected),
-                "reativação da malha inicial e do catálogo de clipes",
-            );
+            if step < 3 {
+                actions.write(Action::CompareModel);
+            }
         }
         frame if frame == RETURN - 6 => {
             let same = check.restoration.as_ref().is_some_and(|before| {
