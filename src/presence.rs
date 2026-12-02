@@ -14,6 +14,13 @@ impl Plugin for Runtime {
             .resource::<EmbeddedAssetRegistry>()
             .insert_asset(
                 file!().into(),
+                std::path::Path::new("ainda_vivo/presenca-hospedeiro.glb"),
+                include_bytes!("../assets/models/presenca-hospedeiro.glb").as_slice(),
+            );
+        app.world()
+            .resource::<EmbeddedAssetRegistry>()
+            .insert_asset(
+                file!().into(),
                 std::path::Path::new("ainda_vivo/presenca.glb"),
                 include_bytes!("../assets/models/presenca.glb").as_slice(),
             );
@@ -31,10 +38,14 @@ impl Plugin for Runtime {
                 "--presence-legacy" | "--smoke-reality" | "--smoke-lab" | "--lab-campaign-preview"
             ) || argument == "--smoke-test" && !physical_smoke
         });
-        let source = if self.source == rig::EMBEDDED
-            && std::env::args().any(|argument| argument == "--presence-instinto")
-        {
-            rig::INSTINTO
+        let source = if self.source == rig::EMBEDDED {
+            std::env::args()
+                .find_map(|argument| match argument.as_str() {
+                    "--presence-instinto" => Some(rig::INSTINTO),
+                    "--presence-aberracao" => Some(rig::ABERRACAO),
+                    _ => None,
+                })
+                .unwrap_or(self.source)
         } else {
             self.source
         };

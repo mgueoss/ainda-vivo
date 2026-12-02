@@ -8,7 +8,7 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-$line = Select-String -LiteralPath (Join-Path $root 'Cargo.toml') -Pattern '^version = "([0-9]+\.[0-9]+\.[0-9]+-dev\.[0-9]+)"$' | Select-Object -First 1
+$line = Select-String -LiteralPath (Join-Path $root 'Cargo.toml') -Pattern '^version = "([0-9]+\.[0-9]+\.[0-9]+-dev\.[0-9]+(?:\.[0-9]+)?)"$' | Select-Object -First 1
 if (-not $line) { throw 'O manifesto precisa identificar uma versão experimental -dev.' }
 $version = $line.Matches[0].Groups[1].Value
 if ($Launcher) {

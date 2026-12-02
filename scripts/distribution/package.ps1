@@ -5,14 +5,14 @@ param(
     [Parameter(Mandatory)] [string]$OutputDirectory,
     [Parameter(Mandatory,ParameterSetName='History')] [string]$OriginalDirectory,
     [Parameter(Mandatory,ParameterSetName='Build')] [string]$GameExe,
-    [Parameter(Mandatory,ParameterSetName='Build')] [ValidatePattern('^[0-9]+\.[0-9]+\.[0-9]+(?:-dev\.[0-9]+)?$')] [ValidateLength(1,24)] [string]$Version,
+    [Parameter(Mandatory,ParameterSetName='Build')] [ValidatePattern('^[0-9]+\.[0-9]+\.[0-9]+(?:-dev\.[0-9]+(?:\.[0-9]+)?)?$')] [ValidateLength(1,24)] [string]$Version,
     [Parameter(ParameterSetName='Build')] [string]$AssetsDirectory,
     [Parameter(ParameterSetName='Build')] [switch]$DevLabShortcuts,
     [string]$LicensedRuntimeInstaller
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-if ($DevLabShortcuts -and $Version -notmatch '-dev\.[0-9]+$') {
+if ($DevLabShortcuts -and $Version -notmatch '-dev\.[0-9]+(?:\.[0-9]+)?$') {
     throw 'Os atalhos do Dev Lab exigem uma versão experimental -dev.N.'
 }
 Add-Type -AssemblyName System.IO.Compression

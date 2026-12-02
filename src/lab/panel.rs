@@ -203,7 +203,7 @@ fn library_panel(side: &mut ChildSpawnerCommands) {
     row(side).with_children(|line| {
         button(line, "Comparar", Action::Compare);
         button(line, "Recarregar", Action::Reload);
-        button(line, "Instinto / Aberração", Action::CompareModel);
+        button(line, "Alternar geração da Presença", Action::CompareModel);
     });
     section(side, "INSTÂNCIAS");
     scroll(side).with_children(|list| {
