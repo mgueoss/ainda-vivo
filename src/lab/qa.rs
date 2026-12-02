@@ -20,8 +20,9 @@ use std::{path::PathBuf, time::Instant};
 
 const PHOTO_START: u32 = 420;
 const PHOTO_INTERVAL: u32 = 46;
-const PHOTO_END: u32 = PHOTO_START + PHOTO_INTERVAL * 16;
-const RETURN: u32 = PHOTO_END + 20;
+const SHOT_COUNT: usize = 32;
+const PHOTO_END: u32 = PHOTO_START + PHOTO_INTERVAL * SHOT_COUNT as u32;
+const RETURN: u32 = PHOTO_END + 250;
 const STRESS_START: u32 = RETURN + 360;
 const STRESS_PERIOD: u32 = 80;
 const STRESS_CYCLES: u32 = 32;
@@ -55,6 +56,7 @@ pub(super) struct Check {
     samples: Vec<f64>,
     previous_frame: Option<Instant>,
     first_pose_height: Option<f32>,
+    original_model: Option<bool>,
     first_person_start: f32,
     fly_start: f32,
     failures: Vec<&'static str>,
@@ -165,10 +167,37 @@ struct Shot {
     detail: u8,
 }
 
-fn shots() -> [Shot; 16] {
+fn shots() -> [Shot; SHOT_COUNT] {
     use Preset::*;
     let p = |x, y, z| Vec3::new(x, y, z);
     let middle = p(0.0, 1.14, 0.0);
+    let full = |name, camera, clip, lighting| Shot {
+        name,
+        camera,
+        target: middle,
+        fov: 44.0,
+        clip,
+        lighting,
+        detail: 0,
+    };
+    let distance = |name, metres: f32| Shot {
+        name,
+        camera: p(-6.9, 1.14, -12.5 + metres),
+        target: p(-6.9, 1.14, -12.5),
+        fov: 63.0,
+        clip: 0,
+        lighting: Studio,
+        detail: 6,
+    };
+    let close_face = |name, lighting| Shot {
+        name,
+        camera: p(0.10, 2.115, 0.63),
+        target: p(-0.019, 2.06, 0.137),
+        fov: 40.0,
+        clip: 0,
+        lighting,
+        detail: 0,
+    };
     [
         Shot {
             name: "01-frente",
@@ -314,6 +343,38 @@ fn shots() -> [Shot; 16] {
             lighting: Studio,
             detail: 5,
         },
+        full("18-tres-quartos", p(1.97, 1.36, 2.88), 0, Studio),
+        Shot {
+            name: "19-ombros-e-pescoco",
+            camera: p(0.57, 1.93, 1.26),
+            target: p(0., 1.79, 0.),
+            fov: 36.,
+            clip: 0,
+            lighting: Studio,
+            detail: 0,
+        },
+        full("20-observacao", p(0.72, 1.46, 3.18), 11, Studio),
+        full("21-intimidacao", p(0.52, 1.43, 3.21), 33, Studio),
+        full("22-aproximacao", p(0.95, 1.42, 3.29), 18, Studio),
+        full("23-retirada", p(-1.44, 1.42, 3.08), 17, Studio),
+        Shot {
+            name: "24-preparo",
+            camera: p(1.79, 1.08, 2.63),
+            target: p(0., 0.72, 0.),
+            fov: 39.,
+            clip: 24,
+            lighting: Studio,
+            detail: 0,
+        },
+        distance("25-distancia-2m", 2.0),
+        distance("26-distancia-5m", 5.0),
+        distance("27-distancia-10m", 10.0),
+        distance("28-distancia-15m", 15.0),
+        close_face("29-rosto-lateral", Studio),
+        close_face("30-rosto-superior", Studio),
+        close_face("31-rosto-lanterna", Torch),
+        full("32-contraluz", p(0.83, 1.4, 3.2), 0, Studio),
+        full("33-penumbra", p(0.37, 1.44, 3.47), 0, Corridor),
     ]
 }
 
@@ -326,10 +387,10 @@ fn frame_shot(shot: &Shot, config: &mut Config, active: &mut Active) {
     config.lighting = shot.lighting.into();
     config.instances = vec![ModelSpec {
         clip: shot.clip,
-        position: if shot.detail == 1 {
-            [-2.95, 0., -1.96]
-        } else {
-            [0.; 3]
+        position: match shot.detail {
+            1 => [-2.95, 0., -1.96],
+            6 => [-6.9, 0., -12.5],
+            _ => [0.; 3],
         },
         ..default()
     }];
@@ -357,6 +418,20 @@ fn frame_shot(shot: &Shot, config: &mut Config, active: &mut Active) {
             config.lighting.azimuth = 150.0;
         }
         "04-rosto" | "05-mao" => {
+            config.lighting.shadow = false;
+        }
+        "29-rosto-lateral" => {
+            config.lighting.azimuth = 88.0;
+            config.lighting.fill = 90.0;
+        }
+        "30-rosto-superior" => {
+            config.lighting.elevation = 76.0;
+            config.lighting.fill = 90.0;
+        }
+        "32-contraluz" => {
+            config.lighting.azimuth = 155.0;
+            config.lighting.elevation = 23.0;
+            config.lighting.fill = 8.0;
             config.lighting.shadow = false;
         }
         _ => {}
@@ -457,11 +532,12 @@ pub(super) fn verify(
     }
     check.frame += 1;
     let frame = check.frame;
+    let original_model = check.original_model;
     match frame {
         20 => {
             let stats = model.expect("GLB conferido");
             check.require(
-                (8000..=20000).contains(&stats.triangles)
+                (8000..=35000).contains(&stats.triangles)
                     && stats.vertices > 8000
                     && stats.textures == 3
                     && stats.materials == 1
@@ -654,6 +730,8 @@ pub(super) fn verify(
                     } else {
                         check.require(false, "cena de captura ativa");
                     }
+                } else if elapsed == 12 && (17..=33).contains(&shot.clip) {
+                    actions.write(Action::SeekFraction(0.32));
                 } else if elapsed == 36 {
                     screenshot(options.captures.as_ref(), &mut commands, shot.name);
                     if shot.clip == 3 {
@@ -687,6 +765,29 @@ pub(super) fn verify(
                     check.samples.push(ms);
                 }
             }
+        }
+        frame if frame == PHOTO_END + 4 && options.source.is_none() => {
+            check.original_model = Some(world.catalog.requesting_instinto());
+            actions.write(Action::CompareModel);
+        }
+        frame if frame == PHOTO_END + 110 && options.source.is_none() => {
+            let active_old = world.catalog.requesting_instinto();
+            let expected = if active_old { 18_800 } else { 26_400 };
+            check.require(
+                original_model != Some(active_old)
+                    && model.is_some_and(|stats| stats.triangles == expected),
+                "alternância troca a malha GLB efetiva",
+            );
+            actions.write(Action::CompareModel);
+        }
+        frame if frame == PHOTO_END + 220 && options.source.is_none() => {
+            let active_old = world.catalog.requesting_instinto();
+            let expected = if active_old { 18_800 } else { 26_400 };
+            check.require(
+                original_model == Some(active_old)
+                    && model.is_some_and(|stats| stats.triangles == expected),
+                "reativação da malha inicial e do catálogo de clipes",
+            );
         }
         frame if frame == RETURN - 6 => {
             let same = check.restoration.as_ref().is_some_and(|before| {

@@ -473,6 +473,11 @@ fn switch(
     config: Res<Config>,
     mut lab: ResMut<Lab>,
     mut views: Views,
+    (mut catalog, catalog_source, assets): (
+        ResMut<library::Catalog>,
+        Res<crate::presence::rig::Source>,
+        Res<AssetServer>,
+    ),
     audio: Query<
         (Entity, &AudioSink),
         Without<crate::atmosphere::sound::presence_audio::PresenceEmitter>,
@@ -487,6 +492,7 @@ fn switch(
         return;
     }
     if let Some(mut old) = lab.active.take() {
+        catalog.select(&assets, catalog_source.0);
         old.observer.dispose(&mut commands);
         old.sound.dispose(&mut commands);
         for model in &views.models {
@@ -603,6 +609,7 @@ pub(crate) enum Action {
     Duplicate,
     Reload,
     Compare,
+    CompareModel,
     ResetModel,
     CenterModel,
     Framing,
@@ -690,7 +697,7 @@ fn actions(
     mut actions: MessageReader<Action>,
     mut config: ResMut<Config>,
     mut lab: ResMut<Lab>,
-    catalog: Res<library::Catalog>,
+    mut catalog: ResMut<library::Catalog>,
     assets: Res<AssetServer>,
     options: Res<Options>,
     mut commands: Commands,
@@ -834,6 +841,15 @@ fn actions(
                 if let Some(spec) = config.instances.get_mut(index) {
                     spec.position = [0.; 3];
                 }
+            }
+            Action::CompareModel => {
+                let (path, label) = if catalog.requesting_instinto() {
+                    (crate::presence::rig::EMBEDDED, "Aberração")
+                } else {
+                    (crate::presence::rig::INSTINTO, "Instinto")
+                };
+                catalog.select(&assets, path);
+                lab.status = format!("Comparação de modelo · {label}");
             }
             Action::Reload => {
                 if options.source.is_some() {

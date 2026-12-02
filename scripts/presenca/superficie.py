@@ -151,7 +151,7 @@ def png(path, rgb):
                      + chunk(b"IDAT", zlib.compress(scanlines, 9)) + chunk(b"IEND", b""))
 
 
-def material_for(body, directory: Path):
+def material_for(body, directory: Path, *, size=1024, paint=pigment, relief_fn=bump, name=None):
     bpy.ops.object.select_all(action="DESELECT")
     bpy.context.view_layer.objects.active = body
     body.select_set(True)
@@ -159,7 +159,7 @@ def material_for(body, directory: Path):
     bpy.ops.mesh.select_all(action="SELECT")
     bpy.ops.uv.smart_project(angle_limit=radians(66), island_margin=.018, area_weight=.24)
     bpy.ops.object.mode_set(mode="OBJECT")
-    size = 1024
+
     coverage, positions, normals, tangents, sign = rasterize(body.data, size)
     print(f"UV_PIXELS {np.count_nonzero(coverage)}/{size * size}", flush=True)
 
@@ -167,11 +167,11 @@ def material_for(body, directory: Path):
     tangent = unit(tangents - normals * np.sum(tangents * normals, axis=1)[:, None])
     bitangent = np.cross(normals, tangent) * sign[:, None]
     width = .001
-    center = bump(positions)
-    du = (bump(positions + tangent * width) - center) / width
-    dv = (bump(positions + bitangent * width) - center) / width
+    center = relief_fn(positions)
+    du = (relief_fn(positions + tangent * width) - center) / width
+    dv = (relief_fn(positions + bitangent * width) - center) / width
     relief = .5 + .5 * unit(np.array([-du, -dv, np.ones(len(du))]).T)
-    color, roughness = pigment(positions, normals)
+    color, roughness = paint(positions, normals)
     albedo = np.full((size, size, 3), [.18, .18, .18], np.float32)
     encoded_normal = np.full_like(albedo, [.5, .5, 1.0])
     packed = np.full_like(albedo, [1.0, .81, 0.0])
@@ -182,10 +182,10 @@ def material_for(body, directory: Path):
     directory.mkdir(parents=True, exist_ok=True)
     for name, data in (("cor", albedo), ("relevo", encoded_normal), ("rugosidade", packed)):
         if name == "rugosidade":
-            data = data.reshape(512, 2, 512, 2, 3).mean(axis=(1, 3))
+            data = data.reshape(size // 2, 2, size // 2, 2, 3).mean(axis=(1, 3))
         png(directory / f"presenca-{name}.png", data)
 
-    material = bpy.data.materials.new("Presença • cinza, tecido e pele")
+    material = bpy.data.materials.new(name or "Presença • cinza, tecido e pele")
     material.diffuse_color = (.071, .075, .074, 1)
     material.use_nodes = True
     nodes, links = material.node_tree.nodes, material.node_tree.links

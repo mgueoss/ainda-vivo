@@ -9,11 +9,12 @@ from mathutils.kdtree import KDTree
 
 
 class Sculpt:
-    def __init__(self):
+    def __init__(self, style=None):
         self.vertices = []
         self.faces = []
         self.weights = []
         self.bones = {}
+        self.style = style
 
     def bone(self, name, head, tail, parent=None):
         self.bones[name] = Vector(head), Vector(tail), parent
@@ -57,7 +58,7 @@ class Sculpt:
             rings.append((center, rx, ry, weights))
         self.loft(rings, Vector(points[-1]) - Vector(points[0]), shape, sides)
 
-    def build(self):
+    def build(self, triangles=18800, bind=True):
         mesh = bpy.data.meshes.new("Superfície contínua • Presença")
         mesh.from_pydata(self.vertices, [], self.faces)
         body = bpy.data.objects.new("Presença · corpo", mesh)
@@ -72,7 +73,7 @@ class Sculpt:
         bpy.ops.object.modifier_apply(modifier=smooth.name)
         decimate = body.modifiers.new("Topologia para tempo real", "DECIMATE")
         body.data.calc_loop_triangles()
-        decimate.ratio = min(1, 18800 / len(body.data.loop_triangles))
+        decimate.ratio = min(1, triangles / len(body.data.loop_triangles))
         decimate.use_collapse_triangulate = True
         bpy.ops.object.modifier_apply(modifier=decimate.name)
         relax = body.modifiers.new("Relaxa o contorno", "SMOOTH")
@@ -81,7 +82,8 @@ class Sculpt:
         bpy.ops.object.modifier_apply(modifier=relax.name)
         for face in body.data.polygons:
             face.use_smooth = True
-        self.bind(body)
+        if bind:
+            self.bind(body)
         return body
 
     def bind(self, body):
@@ -171,8 +173,47 @@ def blend(bone, other, amount):
     return {bone: 1 - amount, other: amount}
 
 
-def anatomy():
-    s = Sculpt()
+def mouth_height(x):
+    return 1.986 + .037 * x - 1.6 * x * x
+
+
+def host_face(point, angle, style):
+    x, _, z = point
+    x += .022
+    front = max(0, -sin(angle)) ** 1.2
+    if front == 0:
+        return
+    asymmetry = {"A": .62, "B": 1.55, "C": 1.0}[style]
+    relief = 0.0
+    for side in (-1, 1):
+        center = side * .034
+        orbit_z = 2.069 - side * .0038 * asymmetry + side * (x - center) * .09
+        dz = z - orbit_z
+        socket = g(x, center, .022) * g(dz, .001, .013)
+        edge = g(x, center, .024) * g(dz, .017, .008)
+        eyelid = g(x, center, .016) * (g(dz, .005, .0032) + .44 * g(dz, -.006, .0043))
+        globe = g(x, center, .016) * g(dz, -.0005, .0060)
+        cheek = g(x, center * 1.48, .023) * g(z, 2.035 - side * .003 * asymmetry, .017)
+        temple = g(x, center * 1.88, .015) * g(z, 2.087 + side * .006, .026)
+        buccal = g(x, center * 1.42, .025) * g(z, 2.008 + side * .006, .023)
+        relief += ((.025 - side * .005 * asymmetry) * socket - .013 * edge - .006 * eyelid
+                   - (.010 + side * .0025) * globe - .019 * cheek
+                   + .007 * temple + (.009 - side * .003 * asymmetry) * buccal)
+    bridge = .017 * g(x, .006 - (z - 2.047) * .07, .010) * g(z, 2.057, .030)
+    tip = .025 * g(x, .007, .014) * g(z, 2.027, .011)
+    wing = .008 * g(abs(x - .005), .016, .008) * g(z, 2.020, .007)
+    nostril = .010 * g(abs(x - .004), .013, .005) * g(z, 2.015, .0038)
+    philtrum = .004 * g(x, .004, .006) * g(z, 2.002, .008)
+    line = z - mouth_height(x)
+    lips = g(x, .001, .026) * (.0044 * g(line, .0045, .0040) + .0062 * g(line, -.0065, .005))
+    seam = .0075 * g(x, .000, .028) * g(line, 0, .0028)
+    chin = .008 * g(x, -.003, .035) * g(z, 1.956, .013)
+    point.y += front * (relief - bridge - tip - wing + nostril + philtrum - lips + seam - chin)
+
+
+def anatomy(style=None):
+    s = Sculpt(style)
+    mass = {None: 0., "A": .48, "B": 1.55, "C": 1.0}[style]
     s.bone("pelvis", (0, .047, 1.065), (-.006, .051, 1.228))
     s.bone("lombar", (-.006, .051, 1.228), (.010, .060, 1.433), "pelvis")
     s.bone("torax", (.010, .060, 1.433), (.012, .026, 1.657), "lombar")
@@ -192,10 +233,27 @@ def anatomy():
             point.y -= .015 * g(abs(x), .105, .040) * g(z, 1.41, .10)
         elif y < -.005:
             ribs = sum(g(z, level + abs(x) * .22, .024) for level in (1.44, 1.51, 1.58))
-            point.y -= .013 * ribs * g(abs(x), .106, .059)
+            rib_height = .006 if style == "C" else .013
+            point.y -= rib_height * ribs * g(abs(x), .106, .059)
+            if style == "C":
+                # Shallow folds pulling from different shoulders. Keep the ribcage readable.
+                fold = g(z + x * .36, 1.53, .022) - .56 * g(z + x * .36, 1.502, .019)
+                point.y -= .008 * fold * g(x, .077, .15)
+                point.y -= .007 * g(z - x * .32, 1.39, .022) * g(x, -.097, .074)
             point.y -= .010 * g(x, -.009, .024) * g(z, 1.63, .11)
             point.y += .012 * g(abs(x), .104, .035) * g(z, 1.36, .10)
         point.z += x * .13 * g(z, 1.75, .10)
+        if style is not None:
+            collar = g(abs(x), .093, .055) * g(z, 1.784 + .08 * x, .059)
+            scapula = g(x, .125, .073) * g(z, 1.675, .090)
+            core = g(z, 1.338, .18)
+            point.x *= 1.0 + mass * (.12 * core + .047 * g(z, 1.68, .14))
+            point.y += mass * (.105 * core * (y - .055)
+                               + (.024 * scapula if y > .05 else -.016 * collar))
+            point.z += mass * (.013 * g(x, .143, .073) - .008 * g(x, -.14, .074)) * g(z, 1.74, .094)
+            if style == "B":
+                point.x += .032 * g(z, 1.68, .19)
+                point.z += .051 * g(x, .16, .086) * g(z, 1.73, .106)
 
     s.vertical([
         (1.013, 0, .035, .076, .053, p), (1.06, 0, .041, .120, .083, p),
@@ -212,6 +270,10 @@ def anatomy():
     def neck(point, _):
         x, y, z = point
         point.y -= .007 * g(abs(x + .014), .028, .009) * g(z, 1.875, .054) if y < -.023 else 0
+        if style is not None:
+            width = .17 * g(z, 1.852, .065) + .09 * g(z, 1.908, .045)
+            point.x += (x + .019) * width * mass
+            point.y += (y + .038) * .15 * mass * g(z, 1.874, .079)
 
     s.vertical([
         (1.771, -.006, .004, .066, .060, c), (1.811, -.010, -.008, .062, .055, blend("peito", "pescoco", .50)),
@@ -260,7 +322,19 @@ def anatomy():
         for i in range(count):
             u = i / count
             head.append(tuple((1 - u) * v + u * w for v, w in zip(a, b)) + (h,))
-    s.vertical(head + [sections[-1] + (h,)], face, 88)
+    def cranial_surface(point, angle):
+        if style is None:
+            face(point, angle)
+            return
+        x, y, z = point
+        point.x += (.025 if style == "B" else .0019) * g(z, 2.120, .093)
+        if style == "A":
+            point.x += (x + .022) * .065 * g(z, 2.031, .14)
+        point.x += (x + .021) * (.13 if style == "C" else .085) * g(z, 1.974, .035)
+        point.y += .008 * g(z, 2.125, .053) * g(x, -.04, .042) if y > -.075 else 0
+        host_face(point, angle, style)
+
+    s.vertical(head + [sections[-1] + (h,)], cranial_surface, 96 if style else 88)
     for side in (-1, 1):
         x = -.022 + side * .080
         z = 2.036 + (side * .009)
@@ -294,6 +368,22 @@ def arm(s, side):
     s.bone(lower, elbow, wrist, upper)
     s.bone(hand, wrist, knuckles, lower)
     zero = (0, 0, 0)
+
+    def arm_contour(point, _):
+        if s.style is None:
+            return
+        x, y, z = point
+        deltoid = g(z, 1.680 + side * .023, .079)
+        palm = g(z, .941 - side * .021, .048)
+        flank = side * (x - shoulder[0])
+        point.x += side * ((.008 + side * .003) * deltoid * g(flank, .042, .041)
+                           + .004 * palm * g(side * (x - wrist[0]), .032, .031))
+        point.y += (y - .035) * (.17 * deltoid + .12 * palm)
+        if s.style == "B":
+            point.x += .040 * deltoid * g(z, 1.73, .11)
+            point.z += (.045 if side > 0 else -.013) * deltoid
+            point.x += .031 * g(z, 1.25 + side * .055, .17)
+
     s.limb([shoulder, elbow, wrist, knuckles], [
         (0, -.25, .018, .033, single("peito"), (-side * .111, -.003, -.042)),
         (0, -.16, .039, .065, blend("peito", clavicle, .45), (-side * .065, .001, -.015)),
@@ -313,7 +403,7 @@ def arm(s, side):
         (2, .59, .045, .023, single(hand), (0, -.002, 0)),
         (2, .86, .041, .018, single(hand), zero),
         (2, .99, .029, .015, single(hand), zero),
-    ], sides=36)
+    ], arm_contour, sides=36)
 
     for i, (name, dx, dy, length, radius) in enumerate([
         ("indicador", -.031, -.010, .134, .0125), ("medio", -.009, -.014, .153, .013),
@@ -337,6 +427,14 @@ def finger(s, suffix, label, hand, points, radius):
     s.bone(b, points[1], points[2], a)
     s.bone(c, points[2], points[3], b)
     zero = (0, 0, 0)
+    def curl(point, _):
+        if s.style is not None and label != "polegar":
+            z = point.z
+            amount = max(0., min(1., (points[0].z - z) / .15))
+            side = 1 if suffix == ".L" else -1
+            point.x -= (point.x - side * .32) * .13 * amount
+            point.y -= .0055 * amount ** 2
+
     s.limb(points, [
         (0, -.24, radius * .76, radius * .79, single(hand), zero),
         (0, .12, radius * 1.06, radius, blend(hand, a, .56), zero),
@@ -349,7 +447,7 @@ def finger(s, suffix, label, hand, points, radius):
         (2, .65, radius * .70, radius * .64, single(c), zero),
         (2, .90, radius * .54, radius * .49, single(c), zero),
         (2, 1, radius * .27, radius * .24, single(c), zero),
-    ], sides=20)
+    ], curl, sides=20)
 
 
 def leg(s, side):
@@ -364,6 +462,15 @@ def leg(s, side):
     s.bone(foot, ankle, ball, shin)
     s.bone(toes, ball, (side * .163, -.181 + side * .029, .039), foot)
     zero = (0, 0, 0)
+    def leg_contour(point, _):
+        if s.style is None:
+            return
+        x, y, z = point
+        thigh_mass = g(z, .93, .14)
+        calf_mass = g(z, .468 + side * .016, .122)
+        point.x += (x - side * (.11 + (.11 - z) * .035)) * (.11 * thigh_mass + .10 * calf_mass)
+        point.y += (y - .030) * (.08 * thigh_mass + .14 * calf_mass)
+
     s.limb([hip, knee, ankle], [
         (0, -.13, .063, .076, single("pelvis"), (-side * .032, .013, 0)),
         (0, .06, .086, .095, blend("pelvis", thigh, .63), (-side * .014, .006, 0)),
@@ -378,7 +485,7 @@ def leg(s, side):
         (1, .73, .037, .035, single(shin), (0, .007, 0)),
         (1, .93, .032, .032, blend(shin, foot, .28), zero),
         (1, 1.07, .034, .033, single(foot), zero),
-    ], sides=34)
+    ], leg_contour, sides=34)
     x, y, _ = ankle
     foot_start = len(s.vertices)
     s.vertical([

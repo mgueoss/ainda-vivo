@@ -10,7 +10,7 @@ use bevy::camera::visibility::RenderLayers;
 use bevy::mesh::PrimitiveTopology;
 use bevy::{
     animation::graph::{AnimationGraph, AnimationGraphHandle, AnimationNodeIndex},
-    asset::LoadState,
+    asset::{AssetPath, LoadState},
     camera::{primitives::MeshAabb, visibility::NoFrustumCulling},
     gltf::{Gltf, GltfLoaderSettings, GltfMesh, GltfSkin},
     math::Affine3A,
@@ -20,6 +20,7 @@ use bevy::{
 use std::collections::HashSet;
 
 pub(crate) const EMBEDDED: &str = "embedded://ainda_vivo/presenca.glb";
+pub(crate) const INSTINTO: &str = "embedded://ainda_vivo/presenca-instinto.glb";
 #[derive(Resource)]
 pub(crate) struct Source(pub(crate) &'static str);
 
@@ -53,6 +54,7 @@ pub(crate) struct Imported {
 #[derive(Resource, Default)]
 pub(crate) struct Catalog {
     handle: Handle<Gltf>,
+    pending: bool,
     pub(crate) import: Option<Imported>,
     #[cfg(feature = "dev-lab")]
     pub(crate) objects: Option<[Record; 5]>,
@@ -65,6 +67,29 @@ pub(crate) struct Catalog {
 }
 
 impl Catalog {
+    pub(crate) fn select(&mut self, assets: &AssetServer, path: &'static str) {
+        if self
+            .handle
+            .path()
+            .is_some_and(|loaded| *loaded == AssetPath::parse(path))
+        {
+            return;
+        }
+        self.handle = assets.load_with_settings(path, |settings: &mut GltfLoaderSettings| {
+            settings.load_cameras = false;
+            settings.load_lights = false;
+        });
+        self.pending = true;
+        self.error = None;
+    }
+
+    #[cfg(feature = "dev-lab")]
+    pub(crate) fn requesting_instinto(&self) -> bool {
+        self.handle
+            .path()
+            .is_some_and(|path| *path == AssetPath::parse(INSTINTO))
+    }
+
     pub fn spawn_observer(
         &self,
         commands: &mut Commands,
@@ -222,10 +247,7 @@ pub(crate) fn begin_import(
     source: Res<Source>,
     server: Res<AssetServer>,
 ) {
-    catalog.handle = server.load_with_settings(source.0, |settings: &mut GltfLoaderSettings| {
-        settings.load_cameras = false;
-        settings.load_lights = false;
-    });
+    catalog.select(&server, source.0);
 }
 
 type GltfAssets<'w> = (
@@ -252,7 +274,7 @@ pub(crate) fn finish_import(
     let id = catalog.handle.id();
     let changed = events.read().any(|event| matches!(event,
         AssetEvent::LoadedWithDependencies { id: loaded } | AssetEvent::Modified { id: loaded } if *loaded == id));
-    if (changed || (catalog.import.is_none() && catalog.error.is_none()))
+    if (changed || catalog.pending && catalog.error.is_none())
         && server.is_loaded_with_dependencies(id)
         && let Some(gltf) = data.0.get(id)
         && let Some(scene) = gltf
@@ -334,8 +356,12 @@ pub(crate) fn finish_import(
             return;
         }
         info!(
-            "Presença: GLB importado ({} triângulos, {} vértices, {} ossos, {} texturas).",
-            stats.triangles, stats.vertices, stats.bones, stats.textures
+            "Presença: GLB importado ({} triângulos, {} vértices, {} ossos, {} texturas) de {:?}.",
+            stats.triangles,
+            stats.vertices,
+            stats.bones,
+            stats.textures,
+            catalog.handle.path()
         );
         catalog.import = Some(Imported {
             scene,
@@ -345,6 +371,7 @@ pub(crate) fn finish_import(
             clips,
         });
         catalog.revision = catalog.revision.wrapping_add(1);
+        catalog.pending = false;
         catalog.error = None;
         #[cfg(feature = "dev-lab")]
         if let Some(entity) = catalog.station_entity.take() {

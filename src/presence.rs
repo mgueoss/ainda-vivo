@@ -17,6 +17,13 @@ impl Plugin for Runtime {
                 std::path::Path::new("ainda_vivo/presenca.glb"),
                 include_bytes!("../assets/models/presenca.glb").as_slice(),
             );
+        app.world()
+            .resource::<EmbeddedAssetRegistry>()
+            .insert_asset(
+                file!().into(),
+                std::path::Path::new("ainda_vivo/presenca-instinto.glb"),
+                include_bytes!("../assets/models/presenca-instinto.glb").as_slice(),
+            );
         let physical_smoke = app.world().resource::<crate::smoke::SmokeTest>().campaign;
         let legacy = std::env::args().any(|argument| {
             matches!(
@@ -24,7 +31,14 @@ impl Plugin for Runtime {
                 "--presence-legacy" | "--smoke-reality" | "--smoke-lab" | "--lab-campaign-preview"
             ) || argument == "--smoke-test" && !physical_smoke
         });
-        app.insert_resource(rig::Source(self.source))
+        let source = if self.source == rig::EMBEDDED
+            && std::env::args().any(|argument| argument == "--presence-instinto")
+        {
+            rig::INSTINTO
+        } else {
+            self.source
+        };
+        app.insert_resource(rig::Source(source))
             .init_resource::<rig::Catalog>()
             .insert_resource(observer::Campaign::new(!legacy))
             .add_systems(Startup, rig::begin_import)
