@@ -251,6 +251,38 @@ impl Campaign {
         )
     }
 
+    pub(crate) fn trace_encounter(&self, player: &LocalPlayer, session: &Session) -> String {
+        let b = &self.brain;
+        if !self.active() || b.hunt.hidden() {
+            return "actor=hidden".into();
+        }
+        let eye = player.body.feet + Vec3::Y * player.eye_height;
+        let facing = Quat::from_euler(EulerRot::YXZ, player.yaw, player.pitch, 0.0) * Vec3::NEG_Z;
+        let delta = b.eye() - eye;
+        let clear = self
+            .nav
+            .as_ref()
+            .is_some_and(|nav| nav.clear(eye, b.eye(), !session.progress().exit_unlocked()));
+        let pose = presentation(b, false, false);
+        let (knowledge, _) = b.knowledge();
+        let facing_dot = facing.dot(delta.normalize_or_zero());
+        format!(
+            "state={:?} reason={:?} pos={:?} goal={:?} knowledge={knowledge:?} actor_sees={} actor_sector={:?} clear={clear} view_dot={facing_dot:.2} range={:.2} yaw={:.2} moving={:.2} clip={} rate={:.2} task_protection={:.2}",
+            b.state,
+            b.reason,
+            b.pos,
+            b.goal,
+            b.visible,
+            self.nav.as_ref().and_then(|nav| nav.sector(b.pos)),
+            delta.length(),
+            b.yaw,
+            b.moving,
+            pose.clip,
+            pose.speed,
+            (self.protected_until - session.elapsed).max(0.0),
+        )
+    }
+
     pub(crate) fn report(&self) -> String {
         use std::fmt::Write;
         let o = &self.opportunities;

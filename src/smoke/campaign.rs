@@ -1,4 +1,6 @@
 //! Physical campaign smoke using the normal menu, motor and action ray.
+mod lever;
+
 use crate::{
     app::{Comfort, LocalPlayer, Screen, Session},
     presence::observer::Campaign,
@@ -17,6 +19,7 @@ enum Step {
     Walk(Vec2),
     Look(&'static str, Vec3, Option<Phase>),
     Wait(f32),
+    LookBack,
 }
 
 use Step::*;
@@ -64,11 +67,13 @@ pub(crate) struct Check {
     checkpoints: u8,
     counts: (u32, u32, u32),
     load_ms: f64,
+    lever: Option<lever::Check>,
 }
 
 impl Default for Check {
     fn default() -> Self {
         let profile = argument("--campaign-profile").unwrap_or("corrida".into());
+        let lever = lever::Check::for_profile(&profile);
         let mut route = vec![
             Walk(Vec2::new(0.0, 4.0)),
             Walk(Vec2::new(-3.3, 4.0)),
@@ -93,6 +98,9 @@ impl Default for Check {
             Walk(BREAKER),
             Look("disjuntor", PANEL, Some(Phase::Return)),
         ]);
+        if lever.is_some() {
+            route.push(LookBack);
+        }
         if profile == "distracao" {
             route.extend([
                 Walk(Vec2::new(32.98, -55.56)),
@@ -152,6 +160,7 @@ impl Default for Check {
             checkpoints: 0,
             counts: (0, 0, 0),
             load_ms: 0.0,
+            lever,
         }
     }
 }
@@ -229,6 +238,10 @@ pub(crate) fn drive(
     if check.uncapped {
         comfort.vsync = false;
     }
+    if let Some(lever) = &check.lever {
+        comfort.ambience_muted = lever.muted;
+        comfort.diagnostics = false;
+    }
     for key in [KeyCode::Enter, KeyCode::KeyE] {
         keys.release(key);
     }
@@ -279,6 +292,14 @@ pub(crate) fn drive(
     }
     if session.screen != Screen::Playing {
         return;
+    }
+    {
+        let Check { lever, notes, .. } = &mut *check;
+        if let Some(lever) = lever {
+            lever.sample(&mode, &player, &session, notes, |name| {
+                photo(name, &mut commands)
+            });
+        }
     }
     if session.elapsed > 1.0 && !check.initial_screenshot {
         photo("01-acesso", &mut commands);
@@ -352,6 +373,11 @@ pub(crate) fn drive(
                     check.checkpoints |= 1 << (phase as u8 - 1);
                     photo(&format!("etapa-{}", phase as u8), &mut commands);
                 }
+                if label == "disjuntor"
+                    && let Some(lever) = &mut check.lever
+                {
+                    lever.start(session.elapsed);
+                }
                 check.progress();
             } else if check.attempted && check.wait > 0.7 {
                 check.attempted = false;
@@ -362,6 +388,16 @@ pub(crate) fn drive(
             player.pitch = 0.0;
             check.wait += dt;
             if check.wait >= seconds {
+                check.progress();
+            }
+        }
+        LookBack => {
+            check.wait += dt;
+            aim(&mut player, PANEL);
+            let turn = ((check.wait - 0.4) / 0.65).clamp(0.0, 1.0);
+            player.yaw += std::f32::consts::PI * turn;
+            player.pitch *= 1.0 - turn;
+            if check.wait >= 4.5 {
                 check.progress();
             }
         }
