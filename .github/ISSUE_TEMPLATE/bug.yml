@@ -1,0 +1,23 @@
+name: Relatar um problema
+description: Falha de instalação, jogo, áudio, controles ou acessibilidade.
+labels: [bug]
+body:
+  - type: input
+    id: versao
+    attributes:
+      label: Versão
+      placeholder: v0.0.12-dev.10
+    validations:
+      required: true
+  - type: textarea
+    id: reproducao
+    attributes:
+      label: Passos para reproduzir
+      description: Inclua frequência, resultado esperado e o que aconteceu.
+    validations:
+      required: true
+  - type: textarea
+    id: ambiente
+    attributes:
+      label: Ambiente e evidências
+      description: Informe Windows, GPU e configurações relevantes. Revise dados pessoais e spoilers antes de anexar logs ou capturas.

@@ -1,5 +1,14 @@
 # Changelog
 
+## Série experimental v0.0.12
+
+| Versão | Alterações |
+|---|---|
+| [dev.10 — Movimento](https://github.com/mgueoss/ainda-vivo/releases/tag/v0.0.12-dev.10) | Revisão de 16 ações da Presença, com apoios escalonados, corrida baixa e frenagem. O laboratório permite comparar movimentos. |
+| [dev.9.1 — O Hospedeiro](https://github.com/mgueoss/ainda-vivo/releases/tag/v0.0.12-dev.9.1) | Rosto com base anatômica, roupa com geometria própria e comparação de três modelos no laboratório. |
+| [dev.9 — Aberração](https://github.com/mgueoss/ainda-vivo/releases/tag/v0.0.12-dev.9) | Revisão do rosto, do pescoço e dos ombros da Presença, com comparação visual no laboratório. |
+| [dev.8 — Instinto](https://github.com/mgueoss/ainda-vivo/releases/tag/v0.0.12-dev.8) | A Presença desacelera, reconhece o operador e retoma a retirada. O laboratório permite comparar reações de reconhecimento. |
+
 ## v0.0.12-dev.7 — Guerra Psicológica
 
 - A Presença 3D passa a operar também na edição comum. A silhueta continua disponível para comparação. A campanha física tem um roteiro de validação próprio.
