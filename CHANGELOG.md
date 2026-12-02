@@ -1,5 +1,22 @@
 # Changelog
 
+## Série experimental v0.0.12
+
+| Versão | Alterações |
+|---|---|
+| [dev.10 — Movimento](https://github.com/mgueoss/ainda-vivo/releases/tag/v0.0.12-dev.10) | Revisão de 16 ações da Presença, com apoios escalonados, corrida baixa e frenagem. O laboratório permite comparar movimentos. |
+| [dev.9.1 — O Hospedeiro](https://github.com/mgueoss/ainda-vivo/releases/tag/v0.0.12-dev.9.1) | Rosto com base anatômica, roupa com geometria própria e comparação de três modelos no laboratório. |
+| [dev.9 — Aberração](https://github.com/mgueoss/ainda-vivo/releases/tag/v0.0.12-dev.9) | Revisão do rosto, do pescoço e dos ombros da Presença, com comparação visual no laboratório. |
+| [dev.8 — Instinto](https://github.com/mgueoss/ainda-vivo/releases/tag/v0.0.12-dev.8) | A Presença desacelera, reconhece o operador e retoma a retirada. O laboratório permite comparar reações de reconhecimento. |
+| [dev.7 — Guerra Psicológica](https://github.com/mgueoss/ainda-vivo/releases/tag/v0.0.12-dev.7) | Comportamentos experimentais de tensão e observação. |
+| [dev.6 — Inteligência Hostil](https://github.com/mgueoss/ainda-vivo/releases/tag/v0.0.12-dev.6) | Revisão experimental do comportamento da Presença. |
+| [dev.5 — Ecos da Caçada](https://github.com/mgueoss/ainda-vivo/releases/tag/v0.0.12-dev.5) | Áudio espacial da Presença e sequências sonoras experimentais. |
+| [dev.4 — A Caçada](https://github.com/mgueoss/ainda-vivo/releases/tag/v0.0.12-dev.4) | Perseguição física, resultados contextuais e ensaios no laboratório. |
+| [dev.3 — O Observador](https://github.com/mgueoss/ainda-vivo/releases/tag/v0.0.12-dev.3) | Percepção, memória e navegação física experimentais. |
+| [dev.2 — Movimentos Antinaturais](https://github.com/mgueoss/ainda-vivo/releases/tag/v0.0.12-dev.2) | Animações da Presença e comparação de movimentos no laboratório. |
+| [dev.1 — Modelo e Dev Lab](https://github.com/mgueoss/ainda-vivo/releases/tag/v0.0.12-dev.1) | Modelo, rig e laboratório de desenvolvimento. |
+
+
 ## v0.0.11 — Colapso
 
 - Seis níveis psicológicos com adaptação a estímulos repetidos, histórico por operador e uma janela crítica recuperável.

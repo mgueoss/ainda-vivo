@@ -6,3 +6,13 @@ local-build.ps1
 
 /windows/
 *.zip
+
+# Builds e evidências locais de distribuição
+/dist/
+/outputs/
+/artifacts/
+/.smoke/
+/.env
+*.exe
+*.exe.sha256
+*.zip.sha256
