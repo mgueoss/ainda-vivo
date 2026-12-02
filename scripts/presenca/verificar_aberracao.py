@@ -74,17 +74,18 @@ def load(path):
     return details, joints, bind, clips
 
 
-old, oj, ob, oc=load(sys.argv[1])
-new, nj, nb, nc=load(sys.argv[2])
-assert oj==nj and ob==nb, "Diferença no contrato estático do esqueleto"
-assert oc.keys()==nc.keys()
-peak=0.0
-for name, source in oc.items():
-    target=nc[name]
-    assert source.keys()==target.keys(), name
-    for key,(interp, times, sample) in source.items():
-        nxt, time2, sample2=target[key]
-        assert interp==nxt and times==time2 and len(sample)==len(sample2),(name,key)
-        peak=max(peak,max((abs(a-b) for a,b in zip(sample,sample2)),default=0.))
-assert peak <= 1e-6, peak
-print(json.dumps({"instinto":old,"aberracao":new,"mesma_hierarquia_bind":True,"diferenca_maxima_animacao":peak},indent=2))
+if __name__ == "__main__":
+    old, oj, ob, oc=load(sys.argv[1])
+    new, nj, nb, nc=load(sys.argv[2])
+    assert oj==nj and ob==nb, "Diferença no contrato estático do esqueleto"
+    assert oc.keys()==nc.keys()
+    peak=0.0
+    for name, source in oc.items():
+        target=nc[name]
+        assert source.keys()==target.keys(), name
+        for key,(interp, times, sample) in source.items():
+            nxt, time2, sample2=target[key]
+            assert interp==nxt and times==time2 and len(sample)==len(sample2),(name,key)
+            peak=max(peak,max((abs(a-b) for a,b in zip(sample,sample2)),default=0.))
+    assert peak <= 1e-6, peak
+    print(json.dumps({"instinto":old,"aberracao":new,"mesma_hierarquia_bind":True,"diferenca_maxima_animacao":peak},indent=2))
