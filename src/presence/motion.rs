@@ -1,7 +1,8 @@
 use bevy::prelude::*;
 use serde::Deserialize;
 
-const MANIFEST: &str = include_str!("../../assets/models/movimentos.json");
+const MANIFEST: &str = include_str!("../../assets/models/movimentos-dev10.json");
+const PREVIOUS_MANIFEST: &str = include_str!("../../assets/models/movimentos.json");
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -228,8 +229,9 @@ pub(crate) struct ClipMotion {
 }
 
 impl ClipMotion {
-    pub fn load() -> Result<Vec<Self>, serde_json::Error> {
-        let mut clips: Vec<Self> = serde_json::from_str(MANIFEST)?;
+    pub fn load(revised: bool) -> Result<Vec<Self>, serde_json::Error> {
+        let mut clips: Vec<Self> =
+            serde_json::from_str(if revised { MANIFEST } else { PREVIOUS_MANIFEST })?;
         for clip in &mut clips {
             clip.markers.extend(
                 clip.stance
@@ -346,7 +348,9 @@ impl Clock {
             let to = (from + step).min(duration);
             self.seek(to, clip, duration);
             for marker in &clip.markers {
-                let when = marker.at * duration;
+                // Closed boundaries must dispatch the same footfall when different frame
+                // partitions add up to the same time within floating-point precision.
+                let when = (marker.at * duration - 1.0e-6).max(0.0);
                 if (when > from || (from == 0.0 && when == 0.0)) && when <= to {
                     emit(marker.kind);
                 }
@@ -511,7 +515,7 @@ mod tests {
     use super::*;
 
     fn exported(number: u8) -> ClipMotion {
-        ClipMotion::load()
+        ClipMotion::load(true)
             .unwrap()
             .into_iter()
             .find(|clip| clip.label.starts_with(&format!("{number:02} -")))
@@ -520,7 +524,7 @@ mod tests {
 
     #[test]
     fn manifest_has_ordered_in_range_contacts_and_all_demo_clips() {
-        let clips = ClipMotion::load().unwrap();
+        let clips = ClipMotion::load(true).unwrap();
         assert_eq!(clips.len(), 32);
         for clip in &clips {
             assert!(clip.duration > 0.0 && clip.fps == 30.0);

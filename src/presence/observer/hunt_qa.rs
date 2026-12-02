@@ -7,17 +7,22 @@ use crate::{
     app::{Comfort, LocalPlayer, Screen, Session, VERSION, awaken, restart},
     lab::{Action, Lab, Options, library::Catalog},
     presence::observer::Command,
+    presence::{
+        motion::{self, Limb},
+        rig,
+    },
 };
 use ainda_vivo_core::{
     reality::Reality,
     story::{Action as Mission, Phase as Progress},
 };
 use bevy::{
+    animation::AnimatedBy,
     app::AppExit,
     prelude::*,
     render::view::screenshot::{Screenshot, save_to_disk},
 };
-use std::path::PathBuf;
+use std::{fmt::Write as _, path::PathBuf};
 
 #[derive(Resource)]
 pub(crate) struct Check {
@@ -34,6 +39,8 @@ pub(crate) struct Check {
     contact_cue: u32,
     photo: bool,
     labphoto: bool,
+    recorded: u32,
+    supports: String,
 }
 
 impl Check {
@@ -56,6 +63,10 @@ impl Check {
             contact_cue: 0,
             photo: false,
             labphoto: false,
+            recorded: 0,
+            supports: String::from(
+                "frame,clip,phase,limb,planted,root_x,root_z,yaw,bone_x,bone_y,bone_z\n",
+            ),
         }
     }
     fn need(&mut self, ok: bool, label: &'static str) {
@@ -94,6 +105,8 @@ pub(crate) struct Scene<'w, 's> {
     player: ResMut<'w, LocalPlayer>,
     comfort: ResMut<'w, Comfort>,
     poses: Query<'w, 's, (&'static Pose, &'static Visibility)>,
+    animators: Query<'w, 's, (Entity, &'static rig::Player)>,
+    bones: Query<'w, 's, (&'static AnimatedBy, &'static Name, &'static GlobalTransform)>,
     signals: MessageReader<'w, 's, Signal>,
 }
 
@@ -175,6 +188,50 @@ pub(crate) fn verify(
         }
     }
     if (48..485).contains(&f) {
+        if options.record_motion && campaign.brain.hunt.active() {
+            if f.is_multiple_of(4)
+                && let Some(dir) = &options.captures
+            {
+                let dir = dir.join("estacao");
+                if std::fs::create_dir_all(&dir).is_ok() {
+                    commands
+                        .spawn(Screenshot::primary_window())
+                        .observe(save_to_disk(dir.join(format!("{:04}.png", c.recorded))));
+                    c.recorded += 1;
+                }
+            }
+            if let Some((entity, playback)) = scene.animators.iter().find(|(_, playback)| {
+                scene
+                    .poses
+                    .get(playback.owner)
+                    .is_ok_and(|(pose, visibility)| {
+                        !pose.lab
+                            && *visibility != Visibility::Hidden
+                            && (23..=32).contains(&pose.clip)
+                    })
+            }) && let Some(clip) = catalog.clips().get(playback.clip)
+            {
+                let phase = motion::phase(playback.clock.time, clip.duration);
+                let center = campaign.brain.pos;
+                let yaw = campaign.brain.yaw;
+                for (by, name, transform) in &scene.bones {
+                    if by.0 == entity
+                        && let Some(limb) = Limb::ALL
+                            .into_iter()
+                            .find(|limb| name.as_str() == limb.joint())
+                    {
+                        let anchor = transform.translation();
+                        let clip_id = &clip.label[..2];
+                        let planted = u8::from(clip.motion.grounded(limb, phase));
+                        let _ = writeln!(
+                            c.supports,
+                            "{f},{clip_id},{phase:.5},{limb:?},{planted},{:.5},{:.5},{yaw:.5},{:.5},{:.5},{:.5}",
+                            center.x, center.y, anchor.x, anchor.y, anchor.z
+                        );
+                    }
+                }
+            }
+        }
         let body = &scene.player;
         let current = (
             body.body.feet,
@@ -311,6 +368,16 @@ pub(crate) fn verify(
                     && scene.session.expedition.truth().phase() == Progress::Return,
                 "retorno do Lab preservou missão",
             );
+            if options.record_motion
+                && let Some(path) = &c.report
+            {
+                let supports =
+                    std::fs::write(path.with_extension("apoios.csv"), &c.supports).is_ok();
+                c.need(
+                    supports && c.recorded > 30 && c.supports.lines().count() > 100,
+                    "gravação em primeira pessoa e amostras de apoios reais",
+                );
+            }
             let pass = c.errors.is_empty();
             let report = format!(
                 "AINDA VIVO v{VERSION}\nCaçada Windows: {}\nQuadros: {f}\nPico no Lab: {:.3} m/s\nMarcadores em campanha: {} mãos, {} pés\nFalhas: {:?}\n",

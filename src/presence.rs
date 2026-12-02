@@ -14,6 +14,13 @@ impl Plugin for Runtime {
             .resource::<EmbeddedAssetRegistry>()
             .insert_asset(
                 file!().into(),
+                std::path::Path::new("ainda_vivo/presenca-movimento.glb"),
+                include_bytes!("../assets/models/presenca-movimento.glb").as_slice(),
+            );
+        app.world()
+            .resource::<EmbeddedAssetRegistry>()
+            .insert_asset(
+                file!().into(),
                 std::path::Path::new("ainda_vivo/presenca-hospedeiro.glb"),
                 include_bytes!("../assets/models/presenca-hospedeiro.glb").as_slice(),
             );
@@ -43,6 +50,7 @@ impl Plugin for Runtime {
                 .find_map(|argument| match argument.as_str() {
                     "--presence-instinto" => Some(rig::INSTINTO),
                     "--presence-aberracao" => Some(rig::ABERRACAO),
+                    "--presence-movimento-anterior" => Some(rig::HOSPEDEIRO),
                     _ => None,
                 })
                 .unwrap_or(self.source)

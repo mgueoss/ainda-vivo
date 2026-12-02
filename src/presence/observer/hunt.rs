@@ -997,6 +997,37 @@ mod tests {
     }
 
     #[test]
+    fn quadruped_heading_changes_stay_inside_the_swept_body() {
+        let nav = Nav::new(
+            vec![Zone {
+                min: Vec2::splat(-12.),
+                max: Vec2::splat(12.),
+            }],
+            vec![],
+            vec![],
+            None,
+        );
+        let frame = rehearsal(&nav, 8., false);
+        for degrees in [45_f32, 90., 180.] {
+            let desired = degrees.to_radians();
+            let direction = forward(desired);
+            let mut actor = Vec2::ZERO;
+            let mut yaw = 0.;
+            for _ in 0..100 {
+                let next_yaw = turn(yaw, desired, brain::STEP * 3.8);
+                let alignment = forward(next_yaw).dot(direction).clamp(0., 1.);
+                let next = actor + direction * (brain::STEP * 2.2 * alignment.powi(3));
+                assert!(motor_clear(&frame, actor, next, yaw, next_yaw));
+                assert!(next.distance(actor) <= 2.201 * brain::STEP);
+                actor = next;
+                yaw = next_yaw;
+            }
+            assert!(forward(yaw).dot(direction) > 0.999);
+            assert!(actor.dot(direction) > 1.0);
+        }
+    }
+
+    #[test]
     fn lateral_escape_along_equipment_keeps_a_reachable_chase() {
         let nav = Nav::new(
             vec![Zone {

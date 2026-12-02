@@ -23,6 +23,13 @@ const SHOTS: &[&str] = &[
     "07-linha-do-tempo",
     "08-banco",
 ];
+const REHEARSALS: [&str; 4] = [
+    "caminhada",
+    "ruptura",
+    "corrida-e-curvas",
+    "frenagem-e-retorno",
+];
+const RECORD_END: u32 = 2860;
 
 #[derive(Default, Resource)]
 pub(super) struct Check {
@@ -34,6 +41,8 @@ pub(super) struct Check {
     track_distance: f32,
     track_yaw: f32,
     nearest: f32,
+    record: bool,
+    takes: [u32; 4],
 }
 
 impl Check {
@@ -45,6 +54,7 @@ impl Check {
                 .find(|p| p[0] == "--smoke-report")
                 .map(|p| PathBuf::from(&p[1])),
             nearest: f32::INFINITY,
+            record: args.iter().any(|arg| arg == "--lab-record-motion"),
             ..default()
         }
     }
@@ -60,11 +70,11 @@ impl Check {
 pub(super) fn open(check: Option<Res<Check>>, mut keys: ResMut<ButtonInput<KeyCode>>) {
     if let Some(check) = check {
         match check.frame {
-            1 | 1499 => {
+            frame if matches!(frame, 1 | 1499) || frame == 1538 && check.record => {
                 keys.press(KeyCode::ControlLeft);
                 keys.press(KeyCode::KeyI);
             }
-            2 | 1500 => {
+            frame if matches!(frame, 2 | 1500) || frame == 1539 && check.record => {
                 keys.release(KeyCode::KeyI);
                 keys.release(KeyCode::ControlLeft);
             }
@@ -89,6 +99,15 @@ fn png(dir: Option<&Path>, commands: &mut Commands, label: &str) {
             .spawn(Screenshot::primary_window())
             .observe(save_to_disk(dir.join(format!("{label}.png"))));
     }
+}
+
+fn take(check: &mut Check, base: &Path, segment: usize, commands: &mut Commands) {
+    png(
+        Some(&base.join(REHEARSALS[segment])),
+        commands,
+        &format!("{:04}", check.takes[segment]),
+    );
+    check.takes[segment] += 1;
 }
 
 #[derive(bevy::ecs::system::SystemParam)]
@@ -129,9 +148,11 @@ pub(super) fn verify(
             "diretório PNG",
         );
         check.require(
-            video
-                .as_ref()
-                .is_none_or(|path| std::fs::create_dir_all(path).is_ok()),
+            video.as_ref().is_none_or(|path| {
+                REHEARSALS
+                    .iter()
+                    .all(|name| std::fs::create_dir_all(path.join(name)).is_ok())
+            }),
             "diretório de gravação",
         );
     }
@@ -438,32 +459,95 @@ pub(super) fn verify(
                 }),
                 "180 quadros consecutivos da gravação",
             );
-            let pass = check.failures.is_empty();
-            let report = format!(
-                "AINDA VIVO v{}\nMovimentos no Dev Lab: {}\nQuadros: {frame}\nEventos: {}\nPista: {:.3} m, maior guinada {:.3} rad\nAproximação: {:.3} m de distância mínima entre inserções\nFalhas: {:?}\n",
-                crate::app::VERSION,
-                if pass { "PASS" } else { "FAIL" },
-                check.events.len(),
-                check.track_distance,
-                check.track_yaw,
-                check.nearest,
-                check.failures,
-            );
-            info!("{report}");
-            if let Some(path) = &check.report
-                && let Err(error) = std::fs::write(path, report)
-            {
-                error!("{error}");
-                exit.write(AppExit::error());
-                return;
+        }
+        1548 if check.record => {
+            if let Some(active) = &mut lab.active {
+                config.hidden = true;
+                config.lighting = Preset::Studio.into();
+                active.playback.speed = 1.0;
+                aim(
+                    active,
+                    &mut config,
+                    Vec3::new(2.73, 1.34, 1.52),
+                    Vec3::Y * 1.08,
+                );
             }
-            exit.write(if pass {
-                AppExit::Success
-            } else {
-                AppExit::error()
-            });
+            select(&mut actions, 13, 0.);
+            actions.write(Action::Play);
+        }
+        1660 if check.record => {
+            if let Some(active) = &mut lab.active {
+                active.playback.speed = 1.0;
+            }
+            actions.write(Action::MotionDemo(Mode::Track));
         }
         _ => {}
+    }
+    if let Some(directory) = &video {
+        if (1552..=1654).contains(&frame) && frame % 2 == 0 {
+            take(check, directory, 0, &mut commands);
+        }
+        if frame >= 1662
+            && let Some(active) = &mut lab.active
+            && let Some(run) = &active.playback.run
+            && run.mode == Mode::Track
+            && !run.complete
+        {
+            let segment = match run.stage {
+                0 => Some(1),
+                2..=5 => Some(2),
+                6 | 8 => Some(3),
+                _ => None,
+            };
+            if let Some(segment) = segment {
+                let center = selected.map_or(TRACK_START, |(_, transform)| transform.translation());
+                aim(
+                    active,
+                    &mut config,
+                    center + Vec3::new(-2.72, 1.45, 1.64),
+                    center + Vec3::Y * 0.90,
+                );
+                if frame % 2 == 0 {
+                    take(check, directory, segment, &mut commands);
+                }
+            }
+        }
+    }
+    if frame == if check.record { RECORD_END } else { 1520 } {
+        let takes = check.takes;
+        check.require(
+            video.as_ref().is_none_or(|path| {
+                REHEARSALS.iter().zip(takes).all(|(name, n)| {
+                    n > 20 && (0..n).all(|i| path.join(name).join(format!("{i:04}.png")).is_file())
+                })
+            }),
+            "quatro gravações pareadas do laboratório",
+        );
+        let pass = check.failures.is_empty();
+        let report = format!(
+            "AINDA VIVO v{}\nMovimentos no Dev Lab: {}\nQuadros: {frame}\nEventos: {}\nPista: {:.3} m, maior guinada {:.3} rad\nAproximação: {:.3} m de distância mínima entre inserções\nGravações: {:?}\nFalhas: {:?}\n",
+            crate::app::VERSION,
+            if pass { "PASS" } else { "FAIL" },
+            check.events.len(),
+            check.track_distance,
+            check.track_yaw,
+            check.nearest,
+            check.takes,
+            check.failures,
+        );
+        info!("{report}");
+        if let Some(path) = &check.report
+            && let Err(error) = std::fs::write(path, report)
+        {
+            error!("{error}");
+            exit.write(AppExit::error());
+            return;
+        }
+        exit.write(if pass {
+            AppExit::Success
+        } else {
+            AppExit::error()
+        });
     }
     if let Some(run) = lab
         .active

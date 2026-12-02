@@ -19,12 +19,14 @@ use bevy::{
 };
 use std::collections::HashSet;
 
-pub(crate) const EMBEDDED: &str = "embedded://ainda_vivo/presenca-hospedeiro.glb";
+pub(crate) const EMBEDDED: &str = "embedded://ainda_vivo/presenca-movimento.glb";
+pub(crate) const HOSPEDEIRO: &str = "embedded://ainda_vivo/presenca-hospedeiro.glb";
 pub(crate) const ABERRACAO: &str = "embedded://ainda_vivo/presenca.glb";
 pub(crate) const INSTINTO: &str = "embedded://ainda_vivo/presenca-instinto.glb";
 #[cfg(feature = "dev-lab")]
-pub(crate) const MODEL_COMPARISON: [(&str, &str); 3] = [
-    (EMBEDDED, "O Hospedeiro"),
+pub(crate) const MODEL_COMPARISON: [(&str, &str); 4] = [
+    (EMBEDDED, "O Hospedeiro · Movimento"),
+    (HOSPEDEIRO, "O Hospedeiro · animação anterior"),
     (INSTINTO, "Instinto"),
     (ABERRACAO, "Aberração"),
 ];
@@ -52,6 +54,7 @@ pub(crate) struct Clip {
 
 pub(crate) struct Imported {
     pub(crate) scene: Handle<Scene>,
+    pub(crate) revised_motion: bool,
     #[cfg(feature = "dev-lab")]
     pub(crate) stats: Stats,
     pub(crate) graph: Handle<AnimationGraph>,
@@ -322,7 +325,11 @@ pub(crate) fn finish_import(
         let mut graphs = animation.1;
         let (graph, nodes) =
             AnimationGraph::from_clips(ordered.iter().map(|(_, clip)| (*clip).clone()));
-        let manifest = ClipMotion::load().unwrap_or_else(|error| {
+        let revised_motion = catalog
+            .handle
+            .path()
+            .is_some_and(|path| *path == AssetPath::parse(EMBEDDED));
+        let manifest = ClipMotion::load(revised_motion).unwrap_or_else(|error| {
             warn!("Metadados da Presença inválidos: {error}");
             Vec::new()
         });
@@ -373,6 +380,7 @@ pub(crate) fn finish_import(
         );
         catalog.import = Some(Imported {
             scene,
+            revised_motion,
             #[cfg(feature = "dev-lab")]
             stats,
             graph: graphs.add(graph),
@@ -540,13 +548,28 @@ pub(crate) fn animate_observer(
         let clip = &import.clips[index];
         let mut dirty = index != state.clip;
         if dirty {
-            let blend = import
-                .clips
-                .get(state.clip)
-                .map_or(0.0, |old| clip.motion.state.blend_seconds(old.motion.state));
+            let previous = import.clips.get(state.clip);
+            let blend =
+                previous.map_or(0.0, |old| clip.motion.state.blend_seconds(old.motion.state));
+            let phase = previous
+                .filter(|old| {
+                    import.revised_motion
+                        && pose.sample.is_none()
+                        && clip.motion.repeat
+                        && old.motion.repeat
+                        && clip.motion.state == old.motion.state
+                        && matches!(
+                            clip.motion.state,
+                            motion::State::Walk | motion::State::QuadrupedSprint
+                        )
+                })
+                .map_or(0.0, |old| motion::phase(state.clock.time, old.duration));
             state.fade.start(&mut player, clip.node, blend);
             state.clip = index;
             state.clock = Clock::default();
+            state
+                .clock
+                .seek(phase * clip.duration, &clip.motion, clip.duration);
         }
         let dt = time.delta_secs();
         let mut marker = |event| {

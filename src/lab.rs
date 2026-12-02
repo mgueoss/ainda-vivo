@@ -73,7 +73,7 @@ pub(super) struct Options {
     sound_smoke: bool,
     cognitive_smoke: bool,
     ai_seed: Option<u32>,
-    record_motion: bool,
+    pub(crate) record_motion: bool,
     pub(crate) captures: Option<PathBuf>,
 }
 
@@ -126,7 +126,7 @@ impl Options {
             sound_smoke,
             cognitive_smoke,
             ai_seed: value("--ai-seed").and_then(|p| p.to_str()?.parse::<u32>().ok()),
-            record_motion: motion_smoke && has("--lab-record-motion"),
+            record_motion: (motion_smoke || hunt_smoke) && has("--lab-record-motion"),
         }
     }
 

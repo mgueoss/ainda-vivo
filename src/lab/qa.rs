@@ -22,7 +22,7 @@ const PHOTO_START: u32 = 420;
 const PHOTO_INTERVAL: u32 = 46;
 const SHOT_COUNT: usize = 32;
 const PHOTO_END: u32 = PHOTO_START + PHOTO_INTERVAL * SHOT_COUNT as u32;
-const RETURN: u32 = PHOTO_END + 360;
+const RETURN: u32 = PHOTO_END + 470;
 const STRESS_START: u32 = RETURN + 360;
 const STRESS_PERIOD: u32 = 80;
 const STRESS_CYCLES: u32 = 32;
@@ -537,7 +537,7 @@ pub(super) fn verify(
         20 => {
             let stats = model.expect("GLB conferido");
             let (materials, textures) = match world.catalog.comparison_index() {
-                Some(0) => (4..=6, 6..=6),
+                Some(0 | 1) => (6..=6, 6..=6),
                 Some(_) => (1..=1, 3..=3),
                 None => (1..=6, 3..=6),
             };
@@ -776,19 +776,25 @@ pub(super) fn verify(
             actions.write(Action::CompareModel);
         }
         frame
-            if [110, 220, 330].contains(&frame.saturating_sub(PHOTO_END))
+            if [110, 220, 330, 440].contains(&frame.saturating_sub(PHOTO_END))
                 && options.source.is_none() =>
         {
             let step = ((frame - PHOTO_END) / 110) as usize;
-            let expected = original_model.map(|initial| (initial + step) % 3);
+            let expected = original_model.map(|initial| (initial + step) % 4);
             check.require(
                 world.catalog.comparison_index() == expected
                     && expected.is_some_and(|i| {
-                        model.is_some_and(|stats| stats.triangles == [33_759, 18_800, 26_400][i])
+                        model.is_some_and(|stats| {
+                            stats.triangles == [33_759, 33_759, 18_800, 26_400][i]
+                        }) && world
+                            .catalog
+                            .import
+                            .as_ref()
+                            .is_some_and(|asset| asset.revised_motion == (i == 0))
                     }),
-                "alternância entre as três malhas GLB e retorno à inicial",
+                "alternância entre as quatro bibliotecas e retorno à inicial",
             );
-            if step < 3 {
+            if step < 4 {
                 actions.write(Action::CompareModel);
             }
         }
