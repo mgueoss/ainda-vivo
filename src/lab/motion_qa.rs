@@ -504,7 +504,7 @@ pub(super) fn verify(
                 aim(
                     active,
                     &mut config,
-                    center + Vec3::new(-2.72, 1.45, 1.64),
+                    Vec3::new(-7.95, 1.45, center.z + 1.64),
                     center + Vec3::Y * 0.90,
                 );
                 if frame % 2 == 0 {
