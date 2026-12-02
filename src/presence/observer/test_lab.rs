@@ -100,8 +100,33 @@ pub enum Command {
     Force(Kind),
     StrategyDirector,
     Reaction,
+    Instinct(InstinctCase),
+    LegacyPose,
     Matrix,
     Export,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InstinctCase {
+    Facing,
+    Closing,
+    Watching,
+    Withdraw,
+    LookAway,
+    Revisit,
+    Reencounter,
+}
+
+impl InstinctCase {
+    pub const ALL: [(Self, &'static str); 7] = [
+        (Self::Facing, "Frontal"),
+        (Self::Closing, "Aproximação"),
+        (Self::Watching, "Olhar prolongado"),
+        (Self::Withdraw, "Retirada"),
+        (Self::LookAway, "Virar de costas"),
+        (Self::Revisit, "Investigação"),
+        (Self::Reencounter, "Reencontro"),
+    ];
 }
 
 #[derive(Default, Clone, Copy, Debug)]
@@ -139,6 +164,9 @@ pub struct TestLab {
     pub(crate) block_director: bool,
     reaction: Reaction,
     simulated: Option<(Vec2, Vec2)>,
+    instinct: Option<InstinctCase>,
+    instinct_started: bool,
+    pub(crate) legacy_pose: bool,
 }
 
 struct Stage {
@@ -165,6 +193,16 @@ fn reset_brain(brain: &mut Brain, seed: Option<u32>) {
 }
 
 impl TestLab {
+    pub(crate) fn instinct_sample(&self) -> (State, bool, u8, &'static str) {
+        let b = &self.brain;
+        (
+            b.state,
+            b.visible,
+            presentation(b, true, false).clip,
+            b.reason,
+        )
+    }
+
     pub(crate) fn strategic_enabled(&self) -> bool {
         self.brain.mind.enabled
     }
@@ -261,14 +299,58 @@ impl TestLab {
 }
 
 pub fn command(active: &mut Active, config: &mut Config, action: Command) {
-    if matches!(action, Command::Strategic | Command::Force(_)) && !active.observer.enabled {
+    if matches!(
+        action,
+        Command::Strategic | Command::Force(_) | Command::Instinct(_)
+    ) && !active.observer.enabled
+    {
         command(active, config, Command::Enable);
     }
     let action = match (action, &active.observer.bot) {
         (Command::Replay, Some(bot)) => Command::Bot(bot.style),
         _ => action,
     };
+    if let Command::Instinct(case) = action {
+        config.lens.free = true;
+        config.lens.position = [-6.9, 1.62, -5.4];
+        config.lens.yaw = 0.0;
+        config.lens.pitch = 0.0;
+        active.reset_view(&config.lens);
+        let lab = &mut active.observer;
+        lab.brain = Brain::campaign(lab.seed.unwrap_or(70146));
+        let at = Vec2::new(-6.9, -12.4);
+        lab.brain.spawn(at, 0.0);
+        match case {
+            InstinctCase::Reencounter => {
+                lab.brain.change(
+                    State::Retreat,
+                    "ensaio de reencontro em deslocamento",
+                    12.0,
+                    Some(at + Vec2::new(2.9, 2.45)),
+                );
+            }
+            InstinctCase::Revisit => {
+                lab.brain.change(
+                    State::Investigate,
+                    "ensaio de investigação",
+                    9.0,
+                    Some(at + Vec2::Y * 3.3),
+                );
+            }
+            _ => {}
+        }
+        lab.hunt.reset();
+        lab.bot = None;
+        lab.simulated = None;
+        lab.closed = false;
+        lab.automatic = true;
+        lab.paused = false;
+        lab.instinct = Some(case);
+        lab.instinct_started = false;
+        return;
+    }
     if let Command::Bot(style) = action {
+        active.observer.instinct = None;
         hunt_command(active, config, HuntCommand::Start);
         config.tab = Tab::Observer;
         let start = active.camera_transform(config).translation.xz();
@@ -287,7 +369,10 @@ pub fn command(active: &mut Active, config: &mut Config, action: Command) {
     }
     let lab = &mut active.observer;
     match action {
+        Command::Instinct(_) => unreachable!("ensaio já configurado"),
+        Command::LegacyPose => lab.legacy_pose = !lab.legacy_pose,
         Command::Enable => {
+            lab.instinct = None;
             lab.enabled = !lab.enabled;
             if lab.enabled {
                 lab.automatic = true;
@@ -301,6 +386,7 @@ pub fn command(active: &mut Active, config: &mut Config, action: Command) {
         }
         Command::Pause => lab.paused = !lab.paused,
         Command::Reset | Command::Replay => {
+            lab.instinct = None;
             let strategic = lab.brain.mind.enabled;
             reset_brain(&mut lab.brain, lab.seed);
             lab.brain.mind.enabled = strategic;
@@ -598,6 +684,7 @@ pub fn update_lab(
         facing: *eye.forward(),
         protected: false,
         scene_hush_only: false,
+        refuge: false,
     };
     let lab = &mut active.observer;
     let Some(stage) = &lab.stage else { return };
@@ -637,6 +724,27 @@ pub fn update_lab(
             active.walker.crouched,
         );
         let noises = lab.pulse.take().or(footstep);
+        if let Some(case) = lab.instinct {
+            let elapsed = lab.brain.clock;
+            if case == InstinctCase::Withdraw && !lab.instinct_started && elapsed >= 0.70 {
+                let at = lab.brain.pos;
+                lab.brain.change(
+                    State::Retreat,
+                    "ensaio de retirada",
+                    12.0,
+                    Some(at - Vec2::Y * 3.6),
+                );
+                lab.instinct_started = true;
+            }
+            if case == InstinctCase::Closing {
+                view.eye.z -= ((elapsed - 0.40).max(0.0) * 1.26).min(4.5);
+            }
+            if case == InstinctCase::LookAway && elapsed > 1.75
+                || case == InstinctCase::Reencounter && elapsed < 0.70
+            {
+                view.facing = Vec3::Z;
+            }
+        }
         let frame = Frame {
             nav,
             door_closed: lab.closed,
@@ -740,8 +848,12 @@ pub fn update_lab(
         .entity(stage.crate_model)
         .insert(visibility(lab.obstacle));
     commands.entity(stage.guides).insert(visibility(lab.guides));
+    let mut pose = presentation(b, true, lab.paused && !stepped);
+    if lab.legacy_pose {
+        (pose.clip, pose.sample, pose.speed) = super::expression::legacy(b);
+    }
     commands.entity(stage.actor).insert((
-        presentation(b, true, lab.paused && !stepped),
+        pose,
         Transform::from_translation(point(b.pos).with_y(0.022))
             .with_rotation(Quat::from_rotation_y(b.yaw)),
         visibility(b.state != State::Absent && !b.hunt.hidden()),

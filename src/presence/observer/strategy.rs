@@ -86,6 +86,7 @@ enum ResultKind {
     Expired,
     Protected,
     Unavailable,
+    Reassessed,
     Hunt,
 }
 
@@ -95,7 +96,7 @@ impl ResultKind {
             Self::Blocked | Self::Unexpected => 0.20,
             Self::Ignored | Self::NoEvidence | Self::Expired => 0.13,
             Self::Success => -0.14,
-            Self::Protected | Self::Unavailable | Self::Hunt => 0.0,
+            Self::Protected | Self::Unavailable | Self::Hunt | Self::Reassessed => 0.0,
         }
     }
 }
@@ -217,6 +218,18 @@ impl Mind {
         })
     }
 
+    pub fn reassess(&mut self, now: f32) {
+        if self.active() {
+            self.finish(now, ResultKind::Reassessed);
+        } else {
+            self.next = self.next.max(now + 1.4);
+        }
+    }
+
+    pub(super) fn action(&self) -> Option<Kind> {
+        self.plan.map(|p| p.kind)
+    }
+
     pub fn active(&self) -> bool {
         self.plan.is_some()
     }
@@ -322,6 +335,7 @@ impl Mind {
                 i.state,
                 State::Investigate | State::Approach | State::Follow
             ) && distance < 12.0
+                && !(visible && i.noticed)
             {
                 0.55 + watched
             } else {

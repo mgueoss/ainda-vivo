@@ -920,6 +920,7 @@ mod tests {
                 facing: Vec3::X,
                 protected: false,
                 scene_hush_only: false,
+                refuge: false,
             },
         };
         let mut on_foot = false;
@@ -974,6 +975,7 @@ mod tests {
                 facing: Vec3::NEG_Z,
                 protected: false,
                 scene_hush_only: false,
+                refuge: false,
             },
             noises: &[],
             points: &[],

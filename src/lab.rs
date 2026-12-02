@@ -1,5 +1,6 @@
 pub(crate) mod library;
 use crate::presence::{motion, observer};
+mod instinct_qa;
 mod motion_qa;
 mod panel;
 mod qa;
@@ -93,6 +94,7 @@ impl Options {
         let physical =
             has("--presence-physical") || observer_smoke || hunt_smoke || cognitive_smoke;
         let smoke = has("--smoke-lab")
+            || has("--smoke-instinto")
             || motion_smoke
             || observer_smoke
             || hunt_smoke
@@ -216,7 +218,17 @@ impl Plugin for LabPlugin {
             )
             .add_systems(Last, (qa::verify, motion_qa::verify));
         let options = app.world().resource::<Options>();
-        if options.cognitive_smoke {
+        if std::env::args().any(|arg| arg == "--smoke-instinto") {
+            app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::from_secs_f64(1.0 / 60.0),
+            ))
+            .init_resource::<instinct_qa::Check>()
+            .add_systems(
+                PreUpdate,
+                instinct_qa::keys.after(InputSystems).before(switch),
+            )
+            .add_systems(Last, instinct_qa::verify);
+        } else if options.cognitive_smoke {
             app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
                 std::time::Duration::from_secs_f64(1.0 / 60.0),
             ))

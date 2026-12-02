@@ -2,6 +2,7 @@ mod brain;
 mod cognition;
 #[cfg(feature = "dev-lab")]
 pub(crate) mod cognition_qa;
+mod expression;
 pub(crate) mod hunt;
 #[cfg(feature = "dev-lab")]
 mod hunt_lab;
@@ -17,7 +18,7 @@ mod tactics;
 #[cfg(feature = "dev-lab")]
 mod test_lab;
 
-use super::{motion, rig::Catalog};
+use super::rig::Catalog;
 use crate::{
     app::{CollisionWorld, LocalPlayer, Screen, Session},
     atmosphere::{
@@ -44,7 +45,7 @@ use nav::{HUMAN, Nav, Portal, Zone, point};
 pub(crate) use scenario::BotStyle;
 use strategy::{Delivery, Illusion};
 #[cfg(feature = "dev-lab")]
-pub(crate) use test_lab::{Command, Knob, TestLab, command, update_lab};
+pub(crate) use test_lab::{Command, InstinctCase, Knob, TestLab, command, update_lab};
 
 #[derive(Component, Clone, Copy)]
 pub(crate) struct Pose {
@@ -74,37 +75,11 @@ pub(crate) fn presentation(brain: &Brain, lab: bool, paused: bool) -> Pose {
         paused,
         ..Pose::new(lab)
     };
-    if brain.hunt.active() {
-        (pose.clip, pose.sample, pose.speed) = brain.hunt.animation(brain.moving);
-        pose.hunting = true;
-        return pose;
-    }
-    if brain.moving > 0.01 {
-        let (clip, nominal) = if brain.state == State::Approach {
-            (19, 0.31)
-        } else if brain.moving > 0.66 {
-            (14, 1.12)
-        } else {
-            (13, 0.43)
-        };
-        pose.clip = clip;
-        pose.speed = (brain.moving / nominal).clamp(0.15, 2.4);
-    } else {
-        let elapsed = brain.clock - brain.entered;
-        let state = if brain.acknowledging_withdrawal() {
-            State::Watch
-        } else {
-            brain.state
-        };
-        (pose.clip, pose.sample) = match state {
-            State::Watch => (12, Some(((brain.head + 0.471) / 0.978).clamp(0.0, 1.0))),
-            State::Peek if brain.goal.is_none() => (17, Some((elapsed * 0.44).min(0.51))),
-            State::Threaten if elapsed < 1.14 => (23, Some((elapsed / 1.14).min(1.0))),
-            State::Threaten if elapsed < 2.16 => (37, None),
-            State::Threaten => (32, Some(((elapsed - 2.16) / 1.22).clamp(0.0, 1.0))),
-            _ => (motion::State::Idle.preferred_clip(), None),
-        };
-    }
+    let (clip, sample, speed) = expression::resolve(brain);
+    pose.clip = clip;
+    pose.sample = sample;
+    pose.speed = speed;
+    pose.hunting = brain.hunt.active();
     pose
 }
 
@@ -272,7 +247,7 @@ impl Campaign {
         let (knowledge, _) = b.knowledge();
         let facing_dot = facing.dot(delta.normalize_or_zero());
         format!(
-            "state={:?} reason={:?} pos={:?} goal={:?} knowledge={knowledge:?} actor_sees={} actor_sector={:?} clear={clear} view_dot={facing_dot:.2} range={:.2} yaw={:.2} moving={:.2} clip={} rate={:.2} task_protection={:.2}",
+            "state={:?} reason={:?} pos={:?} goal={:?} knowledge={knowledge:?} actor_sees={} actor_sector={:?} clear={clear} view_dot={facing_dot:.2} range={:.2} yaw={:.2} moving={:.2} clip={} rate={:.2} task_protection={:.2} expression={:?} tactical={:?} strategic={:?} head={:.2}",
             b.state,
             b.reason,
             b.pos,
@@ -285,6 +260,10 @@ impl Campaign {
             pose.clip,
             pose.speed,
             (self.protected_until - session.elapsed).max(0.0),
+            expression::action(b),
+            b.intended,
+            b.mind.action(),
+            b.head,
         )
     }
 
@@ -629,11 +608,12 @@ pub(super) fn update_campaign(
     let player = &ctx.player;
     let feet = player.body.feet;
     let direction = Quat::from_euler(EulerRot::YXZ, player.yaw, player.pitch, 0.0) * Vec3::NEG_Z;
+    let refuge = crate::scene::station::lamp_refuge(session.memory().desk_light, feet);
     let attention_protected = session.elapsed < mode.protected_until
         || session.resting
         || session.wake_confirmation
         || session.false_exit.is_some()
-        || crate::scene::station::lamp_refuge(session.memory().desk_light, feet);
+        || refuge;
     let scene_hush = ctx.atmosphere.quiet > 0.14 || ctx.atmosphere.episode.holding_silence();
     let protected = attention_protected || scene_hush;
     let safe_post = crate::scene::station::near_rest_post(feet);
@@ -672,6 +652,7 @@ pub(super) fn update_campaign(
             facing: direction,
             protected: protected || mode.brain.hunt.active() && safe_post,
             scene_hush_only: scene_hush && !attention_protected && !safe_post,
+            refuge: refuge || safe_post || session.resting,
         },
         noises: &mode.noise,
         points: &STATION_ANCHORS,

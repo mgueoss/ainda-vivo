@@ -364,6 +364,14 @@ fn inspector(side: &mut ChildSpawnerCommands) {
             for kind in Kind::ALL {
                 button(view, kind.label(), Action::Observer(AI::Force(kind)));
             }
+            for cases in crate::presence::observer::InstinctCase::ALL.chunks(3) {
+                row(view).with_children(|line| {
+                    for &(case, label) in cases {
+                        button(line, label, Action::Observer(AI::Instinct(case)));
+                    }
+                });
+            }
+            button(view, "Poses AV-005", Action::Observer(AI::LegacyPose));
             view.spawn((text("", 12.0, ACCENT), Label::Observer));
             section(view, "PARÂMETROS");
             for (knob, name, delta) in AiKnob::ALL {
@@ -859,6 +867,7 @@ pub(super) fn refresh(
             Action::Observer(AI::Guides) => active.observer.guides,
             Action::Observer(AI::Obstacle) => active.observer.obstacle,
             Action::Observer(AI::Strategic) => active.observer.strategic_enabled(),
+            Action::Observer(AI::LegacyPose) => active.observer.legacy_pose,
             Action::Observer(AI::StrategyDirector) => !active.observer.block_director,
             Action::Hunt(Hunt::Profile(profile)) => active.observer.hunt.tuning == profile.tuning(),
             Action::Hunt(Hunt::Result(result)) => active.observer.hunt.selected == result,

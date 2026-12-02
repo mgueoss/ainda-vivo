@@ -83,7 +83,10 @@ impl SmokeTest {
         let menu = !collapse && args.iter().any(|a| a == "--smoke-menu");
         let echoes = !collapse && !menu && args.iter().any(|a| a == "--smoke-echoes");
         let reality = !collapse && !menu && !echoes && args.iter().any(|a| a == "--smoke-reality");
-        let lab = cfg!(feature = "dev-lab") && args.iter().any(|a| a == "--smoke-lab");
+        let lab = cfg!(feature = "dev-lab")
+            && args
+                .iter()
+                .any(|a| a == "--smoke-lab" || a == "--smoke-instinto");
         let sound = cfg!(feature = "dev-lab") && args.iter().any(|a| a == "--smoke-sonoro");
         let cognitive =
             cfg!(feature = "dev-lab") && args.iter().any(|a| a == "--smoke-inteligencia");

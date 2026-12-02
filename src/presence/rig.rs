@@ -516,7 +516,7 @@ pub(crate) fn animate_observer(
         let dt = time.delta_secs();
         let mut marker = |event| {
             use super::observer::hunt::{Cue, Signal};
-            if !matches!(pose.clip, 13 | 14 | 19 | 26..=28) {
+            if !matches!(pose.clip, 13 | 14 | 18 | 19 | 26..=28) {
                 return;
             }
             let (cue, lateral, depth) = match event {
@@ -527,7 +527,7 @@ pub(crate) fn animate_observer(
                 _ => return,
             };
             let cue = match pose.clip {
-                13 => Cue::Walk,
+                13 | 18 => Cue::Walk,
                 14 => Cue::Hurry,
                 19 => Cue::Approach,
                 _ => cue,

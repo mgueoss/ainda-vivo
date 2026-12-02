@@ -238,6 +238,7 @@ fn physical_ambush(out: &mut String) -> bool {
         facing: Vec3::Z,
         protected: false,
         scene_hush_only: false,
+        refuge: false,
     };
     let mut reached = false;
     let mut bad_sweep = false;
@@ -294,6 +295,7 @@ fn hidden_and_noisy(out: &mut String) -> bool {
                         facing: Vec3::Z,
                         protected: false,
                         scene_hush_only: false,
+                        refuge: false,
                     },
                     points: &HINTS,
                 },
@@ -451,6 +453,7 @@ fn retreat_and_investigation_walk_their_route_then_release_an_empty_lead() {
                         facing: Vec3::Z,
                         protected: false,
                         scene_hush_only: false,
+                        refuge: false,
                     },
                     points: &[],
                     noises: &[],

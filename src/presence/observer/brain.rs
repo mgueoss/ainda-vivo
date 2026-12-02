@@ -91,6 +91,7 @@ pub struct View {
     pub facing: Vec3,
     pub protected: bool,
     pub scene_hush_only: bool,
+    pub refuge: bool,
 }
 
 pub struct Frame<'a> {
@@ -101,12 +102,14 @@ pub struct Frame<'a> {
     pub points: &'a [Vec2],
 }
 
-#[derive(Default)]
-enum WithdrawalLook {
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) enum WithdrawalLook {
     #[default]
     Ready,
+    Brake(f32),
     Holding(f32),
-    Finished,
+    Backstep(f32),
+    Leaving(f32),
 }
 
 #[derive(Default)]
@@ -156,7 +159,10 @@ pub struct Brain {
     noise_count: usize,
     previous_eye: Option<Vec3>,
     foot_route_until: f32,
-    withdrawal_look: WithdrawalLook,
+    pub(super) withdrawal_look: WithdrawalLook,
+    recognition_after: f32,
+    close_after: f32,
+    context_until: f32,
 }
 
 pub fn forward(yaw: f32) -> Vec2 {
@@ -223,6 +229,8 @@ impl Brain {
         self.head = 0.0;
         self.born = self.clock;
         self.noticed = 0.0;
+        self.recognition_after = self.clock;
+        self.close_after = self.clock;
         self.exposure = 0.0;
         self.glimpse = None;
         self.visible = false;
@@ -238,6 +246,7 @@ impl Brain {
         duration: f32,
         goal: Option<Vec2>,
     ) {
+        self.context_until = 0.0;
         if self.state != State::Retreat || state != State::Retreat {
             self.withdrawal_look = WithdrawalLook::Ready;
         }
@@ -412,11 +421,17 @@ impl Brain {
         } else {
             (self.intended.label(), &self.plan)
         };
+        let (clip, phase, rate) = super::expression::resolve(self);
+        let attention = self.confirmed().map(|m| m.at);
         let mut out = format!(
-            "{objective} · {}\n{} · {}",
+            "{objective} · {}\n{} · {}\nExpressão {:?} · clipe {clip} · fase {phase:?} · {rate:.2}×\nAtenção confirmada {attention:?} · retirada {:?}\nPlano {:?} · objetivo tático {:?}",
             self.state.label(),
             knowledge.label(),
-            self.reason
+            self.reason,
+            super::expression::action(self),
+            self.withdrawal_look,
+            self.mind.action(),
+            self.intended,
         );
         if let Some(m) = clue {
             let _ = write!(
@@ -611,9 +626,7 @@ impl Brain {
         } else {
             49.0
         };
-        if self.clock - self.born > linger
-            || self.visible && self.seen.is_some_and(|m| m.at.distance(self.pos) < 2.65)
-        {
+        if self.clock - self.born > linger {
             self.retreat(f, "encerra a exposição", known);
             return;
         }
@@ -883,7 +896,7 @@ impl Brain {
     fn tick(&mut self, f: &Frame, config: Tuning, automatic: bool) {
         let dt = STEP;
         self.clock += dt;
-        self.moving = 0.0;
+        let previous_speed = std::mem::take(&mut self.moving);
         self.seen = self.seen.filter(|m| m.expires > self.clock);
         self.heard = self.heard.filter(|m| m.expires > self.clock);
         if self.state == State::Absent {
@@ -900,7 +913,12 @@ impl Brain {
                 self.foot_route_until = 0.0;
                 self.set_goal(None);
             }
-            if automatic && !self.hunt.active() && !self.walking_portal() && !self.strategic(f) {
+            if automatic
+                && !self.hunt.active()
+                && !self.walking_portal()
+                && !self.contextual_reaction(f, config)
+                && !self.strategic(f)
+            {
                 self.decide(f, config);
             }
         }
@@ -911,7 +929,12 @@ impl Brain {
             self.hunt = hunt;
             return;
         }
-        let target = self.seen.or(self.heard).map(|m| m.at);
+        // Searches use a fixed last clue. Stationary attention relaxes behind cover.
+        let target = if self.visible || matches!(self.state, State::Follow | State::Investigate) {
+            self.knowledge().1.map(|m| m.at)
+        } else {
+            None
+        };
         if matches!(
             self.state,
             State::Watch
@@ -923,8 +946,20 @@ impl Brain {
         ) && let Some(at) = target
         {
             self.aim_head(Some(at), dt);
-            if self.state != State::Watch && self.goal.is_none() {
-                let next = turn(self.yaw, angle(at - self.pos), dt * 1.2);
+            if self.goal.is_none() {
+                let slack = if self.state == State::Watch {
+                    0.34
+                } else {
+                    0.0
+                };
+                let rate = if self.state == State::Watch {
+                    0.48
+                } else {
+                    1.2
+                };
+                let bearing = angle(at - self.pos);
+                let aligned = turn(self.yaw, bearing, slack);
+                let next = self.yaw + turn(aligned, bearing, dt * rate) - aligned;
                 if f.nav.clear_body(self.pos, self.pos, HUMAN, f.door_closed) {
                     self.yaw = next;
                 }
@@ -935,14 +970,103 @@ impl Brain {
         if matches!(self.plan.current(), Some(SearchStep::Listen(_))) {
             self.head = ((self.clock - self.plan.since) * 4.1).sin() * 0.45;
         }
-        self.walk(dt, f, config, automatic);
+        self.walk(dt, f, config, automatic, previous_speed);
+    }
+
+    fn confirmed(&self) -> Option<Memory> {
+        self.seen
+            .filter(|m| self.visible && m.age(self.clock) < 0.20 && m.certainty >= 0.57)
+    }
+
+    fn contextual_reaction(&mut self, f: &Frame, config: Tuning) -> bool {
+        if f.view.protected || matches!(self.state, State::Retreat | State::Threaten | State::Peek)
+        {
+            return false;
+        }
+        let Some(p) = self.confirmed() else {
+            return false;
+        };
+        let offset = p.at - self.pos;
+        let distance = offset.length();
+        let radial = p.velocity.dot(offset.normalize_or_zero());
+        let close = distance < 2.65 && self.clock >= self.close_after;
+        if self.clock < self.context_until && distance >= 1.2 && !close {
+            if self.state == State::Approach {
+                let goal = self.stance_target(p.at, config.approach);
+                if self
+                    .goal
+                    .is_none_or(|old| old.distance_squared(goal) > 0.30)
+                {
+                    self.set_goal(Some(goal));
+                }
+            }
+            return true;
+        }
+
+        let (state, goal, reason, duration, destination) = if distance < 1.2 {
+            self.mind.reassess(self.clock);
+            self.retreat(f, "abre espaço diante do operador", p.at);
+            return true;
+        } else if close {
+            self.close_after = self.clock + 7.0;
+            let reason = if radial < -0.48 {
+                "sustenta a atenção diante da aproximação"
+            } else {
+                "avalia a presença a curta distância"
+            };
+            (State::Watch, Goal::Observe, reason, 2.2, None)
+        } else if self.state == State::Watch
+            && self.noticed >= 0.44
+            && self.clock - self.entered >= 0.72
+            && (3.2..10.5).contains(&distance)
+        {
+            if radial < -0.52 {
+                (
+                    State::Watch,
+                    Goal::Observe,
+                    "espera o operador que se aproxima",
+                    2.3,
+                    None,
+                )
+            } else if (0.52..2.0).contains(&radial) && distance > config.approach + 0.7 {
+                (
+                    State::Approach,
+                    Goal::Approach,
+                    "mede a distância que o operador abre",
+                    2.5,
+                    Some(self.stance_target(p.at, config.approach)),
+                )
+            } else {
+                return false;
+            }
+        } else {
+            return false;
+        };
+        self.mind.reassess(self.clock);
+        self.change(state, reason, duration, destination);
+        self.context_until = self.clock + duration;
+        self.intended = goal;
+        true
     }
 
     fn strategic(&mut self, f: &Frame) -> bool {
         if !self.mind.enabled || self.state == State::Rest && self.clock - self.born < 1.35 {
             return false;
         }
+        if !self.mind.active()
+            && self.state == State::Watch
+            && self.confirmed().is_some()
+            && self.clock - self.entered < 1.35
+        {
+            return false;
+        }
         let (knowledge, clue) = self.knowledge();
+        if !self.mind.active()
+            && self.state == State::Retreat
+            && !matches!(self.withdrawal_look, WithdrawalLook::Ready)
+        {
+            return false;
+        }
         let directive = self.mind.step(Inputs {
             now: self.clock,
             own: self.pos,
@@ -980,45 +1104,75 @@ impl Brain {
         self.head = turn(self.head, local, dt * 2.8);
     }
 
-    pub(super) fn acknowledging_withdrawal(&self) -> bool {
-        self.state == State::Retreat && matches!(self.withdrawal_look, WithdrawalLook::Holding(_))
-    }
-
-    fn acknowledge_withdrawal(&mut self, dt: f32, f: &Frame) -> bool {
-        if self.state != State::Retreat
-            || matches!(self.withdrawal_look, WithdrawalLook::Finished)
-            || matches!(self.withdrawal_look, WithdrawalLook::Ready) && self.noticed < 0.28
-        {
-            return false;
+    fn withdrawal_pace(&mut self, dt: f32, f: &Frame, goal: Vec2, previous_speed: f32) -> f32 {
+        use WithdrawalLook::*;
+        if self.state != State::Retreat {
+            return 1.0;
         }
-        // Use the same confirmed sight and mutual exposure the actor already
-        // measures. Protection and occlusion can interrupt the moment.
-        let target = self.seen.filter(|m| {
-            self.visible
-                && m.age(self.clock) < 0.20
-                && (!f.view.protected || f.view.scene_hush_only)
-                && (3.4..14.0).contains(&self.pos.distance(m.at))
+        let target = self.confirmed().filter(|m| {
+            !f.view.refuge
+                && (2.4..16.0).contains(&self.pos.distance(m.at))
                 && f.nav
                     .clear(self.eye(), point(m.at).with_y(1.52), f.door_closed)
         });
-        let at = match (target, &self.withdrawal_look) {
-            (Some(target), WithdrawalLook::Ready) => {
-                self.withdrawal_look = WithdrawalLook::Holding(self.clock + 0.62);
-                target.at
+        if matches!(self.withdrawal_look, Ready)
+            && self.clock >= self.recognition_after
+            && self.noticed >= 0.28
+            && target.is_some()
+        {
+            self.recognition_after = self.clock + 8.0;
+            self.withdrawal_look = if previous_speed > 0.10 {
+                Brake(self.clock + 0.25)
+            } else {
+                Holding(self.clock + 1.24)
+            };
+        }
+
+        let may_step = !f.view.protected || f.view.scene_hush_only;
+        match (self.withdrawal_look, target) {
+            (Brake(until), Some(m)) if self.clock < until => {
+                self.aim_head(Some(m.at), dt);
+                ((until - self.clock) / 0.25).clamp(0.0, 1.0)
             }
-            (Some(target), WithdrawalLook::Holding(until)) if self.clock < *until => target.at,
-            (_, WithdrawalLook::Holding(_)) => {
-                self.withdrawal_look = WithdrawalLook::Finished;
-                return false;
+            (Brake(_), Some(_)) => {
+                self.withdrawal_look = Holding(self.clock + 1.24);
+                0.0
             }
-            _ => return false,
-        };
-        self.yaw = turn(self.yaw, angle(at - self.pos), dt * 3.1);
-        self.aim_head(Some(at), dt);
-        true
+            (Holding(until), Some(m)) if self.clock < until => {
+                self.aim_head(Some(m.at), dt);
+                if until - self.clock < 1.03 {
+                    self.yaw = turn(self.yaw, angle(m.at - self.pos), dt * 1.28);
+                }
+                0.0
+            }
+            (Holding(_), Some(m)) if may_step => {
+                let direction = (goal - self.pos).normalize_or_zero();
+                if direction.dot((m.at - self.pos).normalize_or_zero()) < -0.82
+                    && direction.dot(forward(self.yaw)) < -0.82
+                    && self.pos.distance(goal) > 0.55
+                    && f.nav
+                        .clear_body(self.pos, self.pos + direction * 0.45, HUMAN, f.door_closed)
+                {
+                    self.withdrawal_look = Backstep(self.clock + 0.72);
+                    return 1.0;
+                }
+                self.withdrawal_look = Leaving(self.clock);
+                0.0
+            }
+            (Backstep(until), Some(m)) if self.clock < until && may_step => {
+                self.aim_head(Some(m.at), dt);
+                1.0
+            }
+            (Brake(_) | Holding(_) | Backstep(_), _) => {
+                self.withdrawal_look = Leaving(self.clock);
+                0.0
+            }
+            (Leaving(since), _) => (0.62 + (self.clock - since) * 0.30).min(1.0),
+            _ => 1.0,
+        }
     }
 
-    fn walk(&mut self, dt: f32, f: &Frame, config: Tuning, automatic: bool) {
+    fn walk(&mut self, dt: f32, f: &Frame, config: Tuning, automatic: bool, previous_speed: f32) {
         let Some(goal) = self.goal else { return };
         if self.pos.distance(goal) < 0.11 {
             let sector = f.nav.sector(self.pos);
@@ -1034,7 +1188,19 @@ impl Brain {
             }
             return;
         }
-        if self.acknowledge_withdrawal(dt, f) {
+        let pace = self.withdrawal_pace(dt, f, goal, previous_speed);
+        if pace <= 0.0 {
+            return;
+        }
+        if matches!(self.withdrawal_look, WithdrawalLook::Backstep(_)) {
+            let speed = (0.42 * config.speed).min(0.60);
+            let next = self.pos + (goal - self.pos).clamp_length_max(speed * dt);
+            if f.nav.clear_body(self.pos, next, HUMAN, f.door_closed) {
+                self.moving = self.pos.distance(next) / dt;
+                self.pos = next;
+            } else {
+                self.withdrawal_look = WithdrawalLook::Leaving(self.clock);
+            }
             return;
         }
         if self.old_door != f.door_closed {
@@ -1078,16 +1244,23 @@ impl Brain {
         };
         let delta = waypoint - self.pos;
         let wish = angle(delta);
-        self.yaw = turn(self.yaw, wish, dt * 2.8);
+        let turning = if matches!(self.withdrawal_look, WithdrawalLook::Leaving(_)) {
+            1.95
+        } else {
+            2.8
+        };
+        self.yaw = turn(self.yaw, wish, dt * turning);
         if forward(self.yaw).dot(delta.normalize()) < 0.75 {
             return;
         }
         let speed = match self.state {
             State::Approach => 0.36,
+            State::Retreat if matches!(self.withdrawal_look, WithdrawalLook::Leaving(_)) => 0.68,
             State::Retreat => 0.88,
             State::Investigate | State::Follow => 0.78,
             _ => 0.55,
-        } * config.speed;
+        } * config.speed
+            * pace;
         let next = self.pos + delta.clamp_length_max(speed * dt);
         if f.nav.clear_body(self.pos, next, HUMAN, f.door_closed) {
             self.moving = self.pos.distance(next) / dt.max(0.001);
@@ -1177,6 +1350,7 @@ mod tests {
                 facing: Vec3::Z,
                 protected: false,
                 scene_hush_only: false,
+                refuge: false,
             },
             noises: &[],
             points: &[],
@@ -1206,7 +1380,7 @@ mod tests {
         assert_eq!(b.state, State::Retreat);
         assert_eq!(b.pos, at);
         assert_eq!(b.goal, Some(cover));
-        for _ in 0..92 {
+        for _ in 0..168 {
             let previous = b.pos;
             b.step(STEP, &f, Tuning::default(), true);
             assert!(nav.clear_body(previous, b.pos, HUMAN, false));
@@ -1217,7 +1391,7 @@ mod tests {
     }
 
     #[test]
-    fn withdrawal_skips_recognition_behind_a_door_or_during_protection() {
+    fn withdrawal_skips_recognition_behind_a_door_or_in_a_refuge() {
         let nav = corridor();
         let operator = Vec2::new(0.0, 4.0);
         let cover = Vec2::new(-3.0, -2.0);
@@ -1225,6 +1399,7 @@ mod tests {
             let mut f = frame(&nav, closed, operator);
             f.view.facing = Vec3::NEG_Z;
             f.view.protected = !closed;
+            f.view.refuge = !closed;
             let mut b = Brain::seeded(3);
             b.spawn(Vec2::new(0.0, -2.0), 0.0);
             for _ in 0..36 {
@@ -1235,7 +1410,7 @@ mod tests {
             for _ in 0..60 {
                 let previous = b.pos;
                 b.step(STEP, &f, Tuning::default(), true);
-                assert!(!b.acknowledging_withdrawal());
+                assert!(!matches!(b.withdrawal_look, WithdrawalLook::Holding(_)));
                 assert!(nav.clear_body(previous, b.pos, HUMAN, closed));
             }
             assert!(b.pos.x < -0.25);
@@ -1261,11 +1436,120 @@ mod tests {
             Some(Vec2::new(-3.0, -2.0)),
         );
         b.step(STEP, &f, Tuning::default(), true);
-        assert!(b.acknowledging_withdrawal());
+        assert!(matches!(b.withdrawal_look, WithdrawalLook::Holding(_)));
         assert!(!b.hunt.active());
         f.view.scene_hush_only = false;
         b.step(STEP, &f, Tuning::default(), true);
-        assert!(!b.acknowledging_withdrawal());
+        assert!(
+            matches!(b.withdrawal_look, WithdrawalLook::Holding(_)),
+            "interação ainda admite olhar"
+        );
+        f.view.refuge = true;
+        b.step(STEP, &f, Tuning::default(), true);
+        assert!(!matches!(b.withdrawal_look, WithdrawalLook::Holding(_)));
+    }
+
+    #[test]
+    fn facing_approaching_and_receding_operators_produce_distinct_actions() {
+        let nav = corridor();
+        for (speed, expected) in [
+            (0.0, "observa a partir de contato visual"),
+            (-1.35, "espera o operador que se aproxima"),
+            (0.72, "mede a distância que o operador abre"),
+        ] {
+            let mut b = Brain::campaign(42);
+            b.spawn(Vec2::new(0.0, -2.0), 0.0);
+            let mut encountered = false;
+            for tick in 0..126 {
+                let z = 4.6 + speed * (tick as f32 * STEP - 0.35).max(0.0);
+                let mut f = frame(&nav, false, Vec2::new(0.0, z));
+                f.view.facing = Vec3::NEG_Z;
+                b.step(STEP, &f, Tuning::default(), true);
+                encountered |= b.reason == expected;
+                assert_ne!(
+                    b.mind.action(),
+                    Some(super::super::strategy::Kind::FeignedRetreat)
+                );
+                assert!(!b.hunt.active());
+            }
+            assert!(encountered, "speed {speed}: {:?} / {}", b.state, b.reason);
+        }
+    }
+
+    #[test]
+    fn turning_away_preserves_sight_but_a_closed_door_prevents_a_fresh_clue() {
+        let nav = corridor();
+        let mut f = frame(&nav, false, Vec2::new(0.0, 4.6));
+        f.view.facing = Vec3::NEG_Z;
+        let mut b = Brain::campaign(42);
+        b.spawn(Vec2::new(0.0, -2.0), 0.0);
+        for _ in 0..64 {
+            b.step(STEP, &f, Tuning::default(), true);
+        }
+        assert!(b.visible);
+        f.view.facing = Vec3::Z;
+        for _ in 0..32 {
+            b.step(STEP, &f, Tuning::default(), true);
+        }
+        assert!(
+            b.visible && b.noticed < 1.0,
+            "a criatura ainda é capaz de ver"
+        );
+        let first = b.seen.unwrap();
+        f.door_closed = true;
+        f.view.eye.x += 0.65;
+        for _ in 0..30 {
+            b.step(STEP, &f, Tuning::default(), true);
+        }
+        assert!(!b.visible);
+        assert_eq!(b.seen.unwrap().at, first.at);
+        assert_ne!(b.knowledge().0, Knowledge::Confirmed);
+    }
+
+    #[test]
+    fn close_repeated_visits_do_not_grant_retreat_on_demand() {
+        let nav = corridor();
+        let mut b = Brain::campaign(42);
+        b.spawn(Vec2::new(0.0, -2.0), 0.0);
+        let mut close_response = false;
+        for tick in 0..320 {
+            let z = 0.48 + 1.1 * (tick as f32 * STEP * 2.2).sin().max(0.0);
+            let mut f = frame(&nav, false, Vec2::new(0.0, z));
+            f.view.facing = Vec3::NEG_Z;
+            b.step(STEP, &f, Tuning::default(), true);
+            close_response |= b.reason == "avalia a presença a curta distância"
+                || b.reason == "sustenta a atenção diante da aproximação";
+            assert_ne!(b.reason, "abre espaço diante do operador");
+        }
+        assert!(close_response);
+    }
+
+    #[test]
+    fn backward_clip_moves_along_safe_coverage_for_less_than_a_metre() {
+        let nav = corridor();
+        let mut f = frame(&nav, false, Vec2::new(-0.92, 4.0));
+        f.view.facing = Vec3::NEG_Z;
+        let mut b = Brain::seeded(3);
+        b.spawn(Vec2::new(-0.92, -2.0), 0.0);
+        for _ in 0..36 {
+            b.step(STEP, &f, Tuning::default(), false);
+        }
+        let cover = Vec2::new(-0.92, -6.0);
+        b.change(State::Retreat, "retirada para cobertura", 14.0, Some(cover));
+        let mut backwards = 0.0;
+        for _ in 0..180 {
+            let before = b.pos;
+            b.step(STEP, &f, Tuning::default(), true);
+            let pose = super::super::presentation(&b, false, false);
+            if pose.clip == 18 {
+                let step = b.pos - before;
+                assert!(step.dot(forward(b.yaw)) < 0.0);
+                assert!(nav.clear_body(before, b.pos, HUMAN, false));
+                backwards += step.length();
+            }
+        }
+        assert!((0.18..0.5).contains(&backwards), "{backwards}");
+        assert_eq!(b.goal, Some(cover));
     }
 
     #[test]

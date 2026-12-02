@@ -277,6 +277,7 @@ fn simulate(case: Case, seed: u32, fps: u32) -> ResultRow {
                 facing: Vec3::Z,
                 protected: false,
                 scene_hush_only: false,
+                refuge: false,
             },
         };
         let from = brain.pos;
