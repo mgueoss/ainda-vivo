@@ -18,3 +18,10 @@
 - Para mudanças narrativas e perceptivas, valide a rota da Bomba 02, o recuo e a captura silenciosa e a sequência opcional da OS 17. Os modos nativos são `--smoke-test`, `--smoke-reality` e `--smoke-echoes`.
 - Preserve tags, ZIPs e releases anteriores. Use o inicializador universal e scripts/distribution para pacotes de jogador. Valide o executável e os SHA-256 antes de publicar. Publique somente quando autorizado e use um push regular.
 - Documente mudanças de regra e limitações. Encerre o trabalho na versão solicitada.
+
+## Colaboração e publicação
+
+- O criador tem a decisão final. A diretora planeja e avalia a experiência. O desenvolvimento é manual, com escopo explícito a cada atualização.
+- Faça o trabalho em branches feature/* ou fix/* a partir de develop e abra um pull request para revisão. Reserve main para a base aprovada. Consulte CONTRIBUTING.md.
+- Preserve as referências publicadas e confirme os hashes do código e dos pacotes. Compartilhe documentos de direção e spoilers somente pelos canais restritos do projeto.
+- Registre versão, commit, entregas, testes, limitações e questões para a direção. Aguarde autorização para a próxima atualização.
