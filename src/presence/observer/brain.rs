@@ -90,6 +90,7 @@ pub struct View {
     pub eye: Vec3,
     pub facing: Vec3,
     pub protected: bool,
+    pub scene_hush_only: bool,
 }
 
 pub struct Frame<'a> {
@@ -98,6 +99,14 @@ pub struct Frame<'a> {
     pub view: View,
     pub noises: &'a [Noise],
     pub points: &'a [Vec2],
+}
+
+#[derive(Default)]
+enum WithdrawalLook {
+    #[default]
+    Ready,
+    Holding(f32),
+    Finished,
 }
 
 #[derive(Default)]
@@ -147,6 +156,7 @@ pub struct Brain {
     noise_count: usize,
     previous_eye: Option<Vec3>,
     foot_route_until: f32,
+    withdrawal_look: WithdrawalLook,
 }
 
 pub fn forward(yaw: f32) -> Vec2 {
@@ -228,6 +238,9 @@ impl Brain {
         duration: f32,
         goal: Option<Vec2>,
     ) {
+        if self.state != State::Retreat || state != State::Retreat {
+            self.withdrawal_look = WithdrawalLook::Ready;
+        }
         self.recent.rotate_right(1);
         self.recent[0] = self.state;
         self.state = state;
@@ -967,6 +980,44 @@ impl Brain {
         self.head = turn(self.head, local, dt * 2.8);
     }
 
+    pub(super) fn acknowledging_withdrawal(&self) -> bool {
+        self.state == State::Retreat && matches!(self.withdrawal_look, WithdrawalLook::Holding(_))
+    }
+
+    fn acknowledge_withdrawal(&mut self, dt: f32, f: &Frame) -> bool {
+        if self.state != State::Retreat
+            || matches!(self.withdrawal_look, WithdrawalLook::Finished)
+            || matches!(self.withdrawal_look, WithdrawalLook::Ready) && self.noticed < 0.28
+        {
+            return false;
+        }
+        // Use the same confirmed sight and mutual exposure the actor already
+        // measures. Protection and occlusion can interrupt the moment.
+        let target = self.seen.filter(|m| {
+            self.visible
+                && m.age(self.clock) < 0.20
+                && (!f.view.protected || f.view.scene_hush_only)
+                && (3.4..14.0).contains(&self.pos.distance(m.at))
+                && f.nav
+                    .clear(self.eye(), point(m.at).with_y(1.52), f.door_closed)
+        });
+        let at = match (target, &self.withdrawal_look) {
+            (Some(target), WithdrawalLook::Ready) => {
+                self.withdrawal_look = WithdrawalLook::Holding(self.clock + 0.62);
+                target.at
+            }
+            (Some(target), WithdrawalLook::Holding(until)) if self.clock < *until => target.at,
+            (_, WithdrawalLook::Holding(_)) => {
+                self.withdrawal_look = WithdrawalLook::Finished;
+                return false;
+            }
+            _ => return false,
+        };
+        self.yaw = turn(self.yaw, angle(at - self.pos), dt * 3.1);
+        self.aim_head(Some(at), dt);
+        true
+    }
+
     fn walk(&mut self, dt: f32, f: &Frame, config: Tuning, automatic: bool) {
         let Some(goal) = self.goal else { return };
         if self.pos.distance(goal) < 0.11 {
@@ -981,6 +1032,9 @@ impl Brain {
                 self.entered = self.clock;
                 self.limit = self.clock + 2.7;
             }
+            return;
+        }
+        if self.acknowledge_withdrawal(dt, f) {
             return;
         }
         if self.old_door != f.door_closed {
@@ -1122,10 +1176,96 @@ mod tests {
                 eye: point(view).with_y(1.62),
                 facing: Vec3::Z,
                 protected: false,
+                scene_hush_only: false,
             },
             noises: &[],
             points: &[],
         }
+    }
+
+    #[test]
+    fn noticed_withdrawal_acknowledges_the_operator_without_losing_the_route() {
+        let nav = corridor();
+        let mut f = frame(&nav, false, Vec2::new(0.0, 4.0));
+        f.view.facing = Vec3::NEG_Z;
+        let mut b = Brain::seeded(3);
+        let at = Vec2::new(0.0, -2.0);
+        let cover = Vec2::new(-3.0, -2.0);
+        b.spawn(at, 0.0);
+        for _ in 0..36 {
+            b.step(STEP, &f, Tuning::default(), false);
+        }
+        assert!(b.visible && b.noticed >= 0.28, "visão mútua na preparação");
+        b.change(State::Retreat, "retirada para cobertura", 14.0, Some(cover));
+        b.step(STEP, &f, Tuning::default(), true);
+        assert_eq!(
+            super::super::presentation(&b, false, false).clip,
+            12,
+            "deve usar a pose de reconhecimento durante a retirada observada",
+        );
+        assert_eq!(b.state, State::Retreat);
+        assert_eq!(b.pos, at);
+        assert_eq!(b.goal, Some(cover));
+        for _ in 0..92 {
+            let previous = b.pos;
+            b.step(STEP, &f, Tuning::default(), true);
+            assert!(nav.clear_body(previous, b.pos, HUMAN, false));
+            assert!(!b.hunt.active());
+        }
+        assert!(b.pos.distance(at) > 0.35, "retomou a retirada");
+        assert_eq!(b.goal, Some(cover));
+    }
+
+    #[test]
+    fn withdrawal_skips_recognition_behind_a_door_or_during_protection() {
+        let nav = corridor();
+        let operator = Vec2::new(0.0, 4.0);
+        let cover = Vec2::new(-3.0, -2.0);
+        for closed in [false, true] {
+            let mut f = frame(&nav, closed, operator);
+            f.view.facing = Vec3::NEG_Z;
+            f.view.protected = !closed;
+            let mut b = Brain::seeded(3);
+            b.spawn(Vec2::new(0.0, -2.0), 0.0);
+            for _ in 0..36 {
+                b.step(STEP, &f, Tuning::default(), false);
+            }
+            assert_eq!(b.visible, !closed);
+            b.change(State::Retreat, "retirada para cobertura", 14.0, Some(cover));
+            for _ in 0..60 {
+                let previous = b.pos;
+                b.step(STEP, &f, Tuning::default(), true);
+                assert!(!b.acknowledging_withdrawal());
+                assert!(nav.clear_body(previous, b.pos, HUMAN, closed));
+            }
+            assert!(b.pos.x < -0.25);
+        }
+    }
+
+    #[test]
+    fn a_silent_reaction_does_not_require_releasing_the_scene_hush() {
+        let nav = corridor();
+        let mut f = frame(&nav, false, Vec2::new(0.0, 4.0));
+        f.view.facing = Vec3::NEG_Z;
+        f.view.protected = true;
+        f.view.scene_hush_only = true;
+        let mut b = Brain::seeded(3);
+        b.spawn(Vec2::new(0.0, -2.0), 0.0);
+        for _ in 0..36 {
+            b.step(STEP, &f, Tuning::default(), false);
+        }
+        b.change(
+            State::Retreat,
+            "retirada para cobertura",
+            14.0,
+            Some(Vec2::new(-3.0, -2.0)),
+        );
+        b.step(STEP, &f, Tuning::default(), true);
+        assert!(b.acknowledging_withdrawal());
+        assert!(!b.hunt.active());
+        f.view.scene_hush_only = false;
+        b.step(STEP, &f, Tuning::default(), true);
+        assert!(!b.acknowledging_withdrawal());
     }
 
     #[test]

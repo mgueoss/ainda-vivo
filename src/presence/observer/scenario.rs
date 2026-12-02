@@ -276,6 +276,7 @@ fn simulate(case: Case, seed: u32, fps: u32) -> ResultRow {
                 eye: point(case.target(now, age, side)).with_y(1.62),
                 facing: Vec3::Z,
                 protected: false,
+                scene_hush_only: false,
             },
         };
         let from = brain.pos;

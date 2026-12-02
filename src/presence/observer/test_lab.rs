@@ -597,6 +597,7 @@ pub fn update_lab(
         eye: eye.translation,
         facing: *eye.forward(),
         protected: false,
+        scene_hush_only: false,
     };
     let lab = &mut active.observer;
     let Some(stage) = &lab.stage else { return };

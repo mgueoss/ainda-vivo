@@ -919,6 +919,7 @@ mod tests {
                 eye: point(target).with_y(1.62),
                 facing: Vec3::X,
                 protected: false,
+                scene_hush_only: false,
             },
         };
         let mut on_foot = false;
@@ -972,6 +973,7 @@ mod tests {
                 eye: Vec3::new(0., 1.62, z),
                 facing: Vec3::NEG_Z,
                 protected: false,
+                scene_hush_only: false,
             },
             noises: &[],
             points: &[],

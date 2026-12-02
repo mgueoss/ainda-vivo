@@ -91,7 +91,12 @@ pub(crate) fn presentation(brain: &Brain, lab: bool, paused: bool) -> Pose {
         pose.speed = (brain.moving / nominal).clamp(0.15, 2.4);
     } else {
         let elapsed = brain.clock - brain.entered;
-        (pose.clip, pose.sample) = match brain.state {
+        let state = if brain.acknowledging_withdrawal() {
+            State::Watch
+        } else {
+            brain.state
+        };
+        (pose.clip, pose.sample) = match state {
             State::Watch => (12, Some(((brain.head + 0.471) / 0.978).clamp(0.0, 1.0))),
             State::Peek if brain.goal.is_none() => (17, Some((elapsed * 0.44).min(0.51))),
             State::Threaten if elapsed < 1.14 => (23, Some((elapsed / 1.14).min(1.0))),
@@ -624,13 +629,13 @@ pub(super) fn update_campaign(
     let player = &ctx.player;
     let feet = player.body.feet;
     let direction = Quat::from_euler(EulerRot::YXZ, player.yaw, player.pitch, 0.0) * Vec3::NEG_Z;
-    let protected = session.elapsed < mode.protected_until
+    let attention_protected = session.elapsed < mode.protected_until
         || session.resting
         || session.wake_confirmation
-        || ctx.atmosphere.quiet > 0.14
-        || ctx.atmosphere.episode.holding_silence()
         || session.false_exit.is_some()
         || crate::scene::station::lamp_refuge(session.memory().desk_light, feet);
+    let scene_hush = ctx.atmosphere.quiet > 0.14 || ctx.atmosphere.episode.holding_silence();
+    let protected = attention_protected || scene_hush;
     let safe_post = crate::scene::station::near_rest_post(feet);
     let dt = time.delta_secs();
     let mode = mode.as_mut();
@@ -666,6 +671,7 @@ pub(super) fn update_campaign(
             eye: feet + Vec3::Y * player.eye_height,
             facing: direction,
             protected: protected || mode.brain.hunt.active() && safe_post,
+            scene_hush_only: scene_hush && !attention_protected && !safe_post,
         },
         noises: &mode.noise,
         points: &STATION_ANCHORS,
