@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.0.12-dev.11 — Predador
+
+- Uma reversão confirmada pode cancelar a interceptação antes da próxima escolha tática. A previsão local considera distância, confiança e espaço para o corpo.
+- A frenagem passa a considerar a distância até a curva e o ângulo do próximo trecho. A troca de passada usa o deslocamento autorizado pela colisão, com limiares distintos para acelerar e desacelerar.
+- O laboratório cognitivo mostra destino, motivo de replanejamento, velocidade atual e desejada e distância de frenagem.
+- Novos testes cobrem reversão, trajetos ocultos, frenagem junto a um obstáculo e limites de velocidade em curvas.
+
 ## Série experimental v0.0.12
 
 | Versão | Alterações |
