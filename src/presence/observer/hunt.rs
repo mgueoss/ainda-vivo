@@ -250,6 +250,9 @@ pub struct Hunt {
     pub(super) search: SearchPlan,
     intercept: Option<([usize; 2], Vec2)>,
     next_tactic: f32,
+    pub(super) plan_reason: &'static str,
+    pub(super) speed_limit: f32,
+    fast_stride: bool,
     no_intercept_until: f32,
     follow_on_foot: Option<Vec2>,
 }
@@ -316,7 +319,7 @@ impl Hunt {
             Phase::Prepare if self.fold() < 1.0 => (23, Some(self.fold()), 1.0),
             Phase::Prepare => (25, None, 1.0),
             Phase::Run if self.progress < 0.48 => (26, Some((self.progress / 0.88).sqrt()), 1.0),
-            Phase::Run if self.speed < 1.40 => (27, None, moving / 0.99),
+            Phase::Run if !self.fast_stride => (27, None, moving / 0.99),
             Phase::Run => (28, None, moving / 2.20),
             Phase::Brake => (31, Some((self.age / 0.43).min(1.0)), 1.0),
             Phase::Rise if self.folding < 0.99 => (23, Some(self.fold()), 1.0),
@@ -464,6 +467,8 @@ impl Hunt {
         let door_changed = self.old_door != f.door_closed;
         if door_changed {
             self.old_door = f.door_closed;
+            self.intercept = None;
+            self.next_tactic = b.clock;
             self.invalidate(b);
             self.blocked = 0.0;
             b.memory
@@ -487,6 +492,17 @@ impl Hunt {
                     .planned
                     .is_none_or(|p| p.distance_squared(target) > 0.20))
         {
+            self.plan_reason = if door_changed {
+                "passagem alterada"
+            } else if self.blocked > 0.30 {
+                "manobra bloqueada"
+            } else if self.planned.is_none() {
+                "novo objetivo"
+            } else if b.path.get(b.waypoint).is_none() {
+                "fim do trajeto"
+            } else {
+                "deslocamento observado"
+            };
             self.next_plan = b.clock + if attack { 0.19 } else { 0.36 };
             self.planned = Some(target);
             b.waypoint = 0;
@@ -554,15 +570,16 @@ impl Hunt {
         let alignment = forward(yaw)
             .dot(direction.normalize_or_zero())
             .clamp(0.0, 1.0);
-        let curve = b.path.get(b.waypoint + 1).is_some_and(|p| {
-            direction.length_squared() < 1.5 * 1.5
-                && direction
-                    .normalize_or_zero()
-                    .dot((*p - next_point).normalize_or_zero())
-                    < 0.64
-        });
         let limit = if attack { self.tuning.speed } else { 1.45 };
-        let goal_speed = limit * alignment.powi(4) * if curve { 0.53 } else { 1.0 };
+        // Reserve espaço para girar o corpo antes da troca de segmento.
+        let corner_limit = b.path.get(b.waypoint + 1).map_or(limit, |p| {
+            let cosine = direction
+                .normalize_or_zero()
+                .dot((*p - next_point).normalize_or_zero());
+            braking_limit(limit, direction.length(), cosine)
+        });
+        let goal_speed = corner_limit * alignment.powi(4);
+        self.speed_limit = goal_speed;
         self.speed += (goal_speed - self.speed).clamp(-8.0 * dt, self.tuning.acceleration * dt);
         let step = direction.clamp_length_max(self.speed * dt * alignment.powi(3));
         let from = b.pos;
@@ -571,6 +588,7 @@ impl Hunt {
             b.yaw = yaw;
             b.moving = step.length() / dt.max(0.001);
             b.pos = next;
+            self.fast_stride = b.moving > if self.fast_stride { 1.20 } else { 1.60 };
             self.progress += step.length();
             self.distance += step.length();
             self.peak = self.peak.max(b.moving);
@@ -627,6 +645,19 @@ impl Hunt {
                 self.invalidate(b);
                 self.blocked = 0.0;
             }
+            // Apenas uma nova observação forte pode romper o compromisso com a saída.
+            if let Some((link, exit)) = self.intercept
+                && clue.trust(b.clock) >= 0.58
+                && (clue.sector == Some(link[1])
+                    || clue.velocity.dot((exit - clue.at).normalize_or_zero()) < -1.25)
+            {
+                self.intercept = None;
+                self.no_intercept_until = b.clock + 0.65;
+                self.invalidate(b);
+                self.blocked = 0.0;
+                b.memory
+                    .record(b.clock, "visão contradiz a interceptação", clue.sector);
+            }
             if b.clock >= self.next_tactic {
                 self.next_tactic = b.clock + 0.56;
                 let previous = self.intercept;
@@ -664,11 +695,16 @@ impl Hunt {
                 return Some((position, None));
             }
             self.strategy = Strategy::Direct;
-            let prediction = clue.at + (clue.velocity * 0.23).clamp_length_max(1.2);
-            let forward = f.nav.sector(prediction) == clue.sector
-                && f.nav.clear(
-                    point(clue.at).with_y(1.1),
-                    point(prediction).with_y(1.1),
+            let gap = (b.pos.distance(clue.at) - self.tuning.reach).max(0.);
+            let horizon = (gap / self.tuning.speed.max(1.)).min(0.34) * clue.trust(b.clock);
+            let prediction = clue.at + (clue.velocity * horizon).clamp_length_max(1.45);
+            let forward = clue.sector.is_some()
+                && f.nav.sector(prediction) == clue.sector
+                && f.nav.clear_body(clue.at, prediction, HUMAN, f.door_closed)
+                && f.nav.clear_body(
+                    prediction,
+                    prediction,
+                    half_at(angle(prediction - b.pos)),
                     f.door_closed,
                 );
             return Some(if forward && prediction.distance_squared(clue.at) > 0.09 {
@@ -760,6 +796,14 @@ impl Hunt {
             self.stop(End::Route);
         }
     }
+}
+
+fn braking_limit(limit: f32, distance: f32, cosine: f32) -> f32 {
+    // v² = v_final² + 2ad, com a mesma desaceleração do motor (8 m/s²).
+    let exit = limit * (0.27 + 0.73 * cosine.clamp(0., 1.));
+    (exit * exit + 16. * (distance - 0.18).max(0.))
+        .sqrt()
+        .min(limit)
 }
 
 fn body_contact(f: &Frame, from: Vec2, to: Vec2, yaw: f32, reach: f32) -> bool {
@@ -994,6 +1038,91 @@ mod tests {
             bluff,
         );
         b
+    }
+
+    #[test]
+    fn predator_bends_slow_down_as_the_turn_tightens() {
+        let speeds =
+            [0_f32, 45., 90., 180.].map(|a| braking_limit(4.95, 0.4, a.to_radians().cos()));
+        assert!(speeds[0] > speeds[1] && speeds[1] > speeds[2] && speeds[2] >= speeds[3]);
+        assert_eq!(braking_limit(4.95, 4., -1.), 4.95);
+    }
+
+    #[test]
+    fn predator_occlusion_keeps_the_same_search_for_different_hidden_routes() {
+        let nav = stage(true);
+        let run = |side: f32| {
+            let mut b = begin(Vec2::new(0., 4.), false);
+            for tick in 0..600 {
+                let closed = tick > 110;
+                let mut f = rehearsal(&nav, 4., closed);
+                if closed {
+                    f.view.eye.x = side * ((tick - 110) as f32 * 0.06).min(3.);
+                }
+                b.step(brain::STEP, &f, default(), false);
+                assert!(!b.hunt.pending);
+                if b.hunt.finished {
+                    break;
+                }
+            }
+            assert!(matches!(b.hunt.end, Some(End::Lost | End::Route)));
+            (b.pos, b.goal, b.memory.replans)
+        };
+        assert_eq!(run(-1.), run(1.));
+    }
+
+    fn observed(at: Vec2, velocity: Vec2) -> Brain {
+        let mut b = begin(at, false);
+        b.visible = true;
+        b.seen = Some(super::super::cognition::Memory {
+            at,
+            velocity,
+            sector: Some(0),
+            when: 0.,
+            expires: 9.,
+            certainty: 0.94,
+            error: 0.22,
+        });
+        b
+    }
+
+    #[test]
+    fn predator_rejects_an_intercept_contradicted_by_a_fresh_reversal() {
+        let nav = stage(false);
+        let f = rehearsal(&nav, -4., false);
+        let mut b = observed(Vec2::new(0., -4.), Vec2::NEG_Y * 3.);
+        let mut h = std::mem::take(&mut b.hunt);
+        h.intercept = Some(([0, 1], Vec2::ZERO));
+        h.next_tactic = 0.5;
+        let goal = h.objective(&mut b, &f, brain::STEP).unwrap().0;
+        assert!(goal.y <= -4., "alvo após reversão: {goal:?}");
+    }
+
+    #[test]
+    fn predator_brakes_before_an_obstructed_right_angle() {
+        let wall = Aabb::from_center_size(Vec3::new(1.6, 1., -9.8), Vec3::new(1., 2., 0.8));
+        let nav = Nav::new(
+            vec![Zone {
+                min: Vec2::splat(-20.),
+                max: Vec2::splat(20.),
+            }],
+            vec![],
+            vec![wall],
+            None,
+        );
+        let mut f = rehearsal(&nav, -8.85, false);
+        f.view.eye.x = 3.;
+        let target = f.view.eye.xz();
+        let mut b = observed(target, Vec2::ZERO);
+        b.path = vec![Vec2::new(0., -8.85), target];
+        let mut h = std::mem::take(&mut b.hunt);
+        h.next_plan = 1.;
+        h.speed = h.tuning.speed;
+        for _ in 0..15 {
+            h.run(&mut b, brain::STEP, &f);
+            assert!(nav.clear_body(b.pos, b.pos, HUMAN, false));
+        }
+        assert!(h.speed < 3.1, "velocidade na entrada da curva: {}", h.speed);
     }
 
     #[test]

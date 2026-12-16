@@ -433,6 +433,17 @@ impl Brain {
             self.mind.action(),
             self.intended,
         );
+        if self.hunt.active() {
+            let _ = write!(
+                out,
+                "\nRota {:?} · {} · {:.2} m/s · alvo {:.2} m/s · freio {:.2} m",
+                self.goal,
+                self.hunt.plan_reason,
+                self.moving,
+                self.hunt.speed_limit,
+                self.moving.powi(2) / 16.
+            );
+        }
         if let Some(m) = clue {
             let _ = write!(
                 out,
